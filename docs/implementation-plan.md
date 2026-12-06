@@ -224,5 +224,6 @@ pinning `InsecureSkipVerify` (`trust.go`) and the request to the BMC the user ch
 - Opt-in password storage via the Secret portal / Secret Service.
 - Re-validate the launch-link handoff (R1) if confined browsers gain access to a private
   location, or offer it where the browser is known to be unconfined.
-- Supermicro "KVM SSL" firmware; newer BMC generations.
+- Newer BMC generations. (Supermicro "KVM SSL" is done, ported from upstream; it still needs
+  testing on a real board.)
 - A ChromeOS Isolated Web App front end.

@@ -63,7 +63,8 @@ memory, or attach a debugger. We do not defend against same-user malware.
 | HTTPS to HTTP downgrade | No code path uses http://; redirects to http are refused |
 | Redirect or JNLP pointing elsewhere | `bmc.Endpoint` dials only the resolved BMC address on allowed ports; redirects must stay on the same https origin; JNLP ports are range-checked and tokens length-checked |
 | DNS answers changing mid-session | The BMC is resolved once per connection; every later dial uses that address |
-| Passive eavesdropping on Supermicro KVM (plain RFB) and virtual media (RC4 with a published key), or a Dell APCP channel without TLS | **Not preventable by us.** Disclosed before connecting, requires consent, and shown persistently as "Unencrypted channels". Use a dedicated management VLAN |
+| Passive eavesdropping on Supermicro KVM (plain RFB) and virtual media (RC4 with a published key), or a Dell APCP channel without TLS | **Not preventable by us.** Disclosed before connecting, requires consent, and shown persistently as "Unencrypted channels". Use a dedicated management VLAN. Where the firmware's "KVM SSL" option is on, the KVM runs inside TLS under the trust policy; virtual media stays RC4 |
+| Stripping Supermicro "KVM SSL" | The TLS flag and port come from the JNLP over the pinned web session, so they cannot be removed without failing that TLS check; a TLS ticket never falls back to the plain port. The TLS KVM port is probed under its own endpoint name (`kvm-ssl`), not `kvm`, so turning the option off is not reported as a Dell-style downgrade |
 
 ### T4. A malicious or compromised BMC
 
@@ -95,7 +96,7 @@ permission is all or nothing. Outside Flatpak, the process has the user's full p
 
 ## Remaining risks
 
-1. Supermicro X8-era KVM and virtual media are unencrypted by design of the firmware.
+1. Supermicro X8-era KVM and virtual media are unencrypted by design of the firmware. Later firmware's "KVM SSL" encrypts the KVM only.
 2. Obsolete TLS (TLS 1.0/1.1, CBC, 3DES, or static-RSA key exchange without forward secrecy, even with GCM) when consented.
 3. TOFU is only as good as the user's fingerprint check on first contact.
 4. The BMC password stays in process memory for the session (Go cannot reliably wipe strings).

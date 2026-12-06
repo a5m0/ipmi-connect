@@ -156,8 +156,9 @@ Where they disagree, the vendor library for this firmware wins.
    `login_alert` means the login failed.
 2. `GET /cgi/url_redirect.cgi?url_name=ikvm&url_type=jwsk` (fallback `url_name=man_ikvm`) with
    `Cookie: SID=…` → a JNLP. Its arguments are anchored on the host argument: host, **one-time
-   token**, the same token, unused, KVM port. Firmware with "KVM SSL" adds `1` and a TLS port.
-   Tokens are single use: fetch a new JNLP for every connection.
+   token**, the same token, unused, KVM port. Firmware with "KVM SSL" adds `1` and a TLS port
+   (see [supermicro-aspeed.md](supermicro-aspeed.md)). Tokens are single use: fetch a new JNLP
+   for every connection.
 3. `GET /cgi/logout.cgi` ends the web session **and kicks the KVM session**, so log out last.
 
 ### 2.2 Handshake

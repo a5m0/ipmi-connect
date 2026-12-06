@@ -51,6 +51,20 @@ Use a test server whose host OS you can lose, on a management network.
 - [ ] A mode change (BIOS → OS) still repaints: after the resize-once-per-update change,
       the picture recovers within a second or two.
 
+## Supermicro with "KVM SSL" (ATEN on ASPEED, e.g. A1SRi-2558F)
+
+Not yet run by us: the code is tested against a fake BMC only.
+
+- [ ] First connection: the consent dialog shows the `kvm-ssl` certificate (or only the web one,
+      if the BMC uses the same certificate on both), and the insecure-channels list says the KVM
+      is inside TLS while "KVM SSL" is on, with virtual media still RC4.
+- [ ] The KVM connects on port 3520 (log: no "KVM SSL port" errors); the badge shows the KVM as
+      TLS with the certificate pinned.
+- [ ] Video (AST2100, 0x57), keyboard, mouse, power status and actions.
+- [ ] Virtual media on port 623 as on the X8DTL-6F.
+- [ ] Turn "KVM SSL" off in the BMC: the next connection uses plain 5900, the consent lists the
+      KVM as plain RFB, and there is no downgrade warning.
+
 ## ASUS ASMB8-iKVM (AMI MegaRAC)
 
 - [ ] KVM reconnect with media attached: attach the writable removable image (its host polls

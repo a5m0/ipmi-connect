@@ -38,6 +38,12 @@ func fakeRFBWith(t *testing.T, behave func(n int) rfbConn) (addr string, conns c
 	if err != nil {
 		t.Fatal(err)
 	}
+	return serveFakeRFB(t, ln, behave)
+}
+
+// serveFakeRFB runs fakeRFBWith's BMC on ln, which may be a TLS listener ("KVM SSL").
+func serveFakeRFB(t *testing.T, ln net.Listener, behave func(n int) rfbConn) (addr string, conns chan net.Conn) {
+	t.Helper()
 	t.Cleanup(func() { _ = ln.Close() })
 	conns = make(chan net.Conn, 64)
 	go func() {

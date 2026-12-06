@@ -16,7 +16,8 @@ type fakeBMCWeb struct {
 	mu        sync.Mutex
 	password  string
 	sid       string
-	jnlpFails int // answer the first N JNLP requests with an HTML page
+	jnlpFails int  // answer the first N JNLP requests with an HTML page
+	kvmTLS    bool // "KVM SSL" firmware: the JNLP adds the TLS flag and port 3520
 	power     []string
 	logouts   int
 	cookies   []string
@@ -43,9 +44,14 @@ func (f *fakeBMCWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `<html>please log in</html>`)
 			return
 		}
+		tlsArgs := ""
+		if f.kvmTLS {
+			tlsArgs = `<argument>623</argument><argument>0</argument><argument>0</argument>` +
+				`<argument>1</argument><argument>3520</argument>`
+		}
 		_, _ = io.WriteString(w, `<jnlp><application-desc><argument>192.0.2.20</argument>`+
 			`<argument>tok</argument><argument>tok</argument><argument>null</argument>`+
-			`<argument>5900</argument></application-desc></jnlp>`)
+			`<argument>5900</argument>`+tlsArgs+`</application-desc></jnlp>`)
 	case "/cgi/ipmi.cgi":
 		_ = r.ParseForm()
 		q := r.PostForm.Get("POWER_INFO.XML")

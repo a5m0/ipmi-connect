@@ -241,9 +241,15 @@ stronger: the badge reports both separately.
 | Virtual media | Same TLS channel | **RC4 under a key published in the vendor client**: effectively unencrypted |
 
 Obsolete TLS and unencrypted channels are used only after you agree for that BMC, and the header
-badge stays amber or red for the whole session. The Supermicro's own "KVM SSL" mode is not
-supported. Your password is never sent on the KVM or virtual media channels; they use one-time
-tickets from the web session.
+badge stays amber or red for the whole session. Your password is never sent on the KVM or virtual
+media channels; they use one-time tickets from the web session.
+
+Later Supermicro firmware (ASPEED-based boards) has a **"KVM SSL"** option. When it is on, the KVM
+runs inside TLS on its own port (3520 by default), and ipmi-connect uses it: its certificate is
+shown and pinned like the web server's, and the badge reports the KVM as TLS. Virtual media is
+still RC4 under the published key, so these boards still need consent for unencrypted channels.
+This mode is tested against a fake BMC only; see
+[docs/supermicro-aspeed.md](docs/supermicro-aspeed.md).
 
 ### Local console
 
@@ -328,7 +334,7 @@ Other tools do some of this, but none did everything I wanted: both of my boards
 ## Future plans
 
 - Optional password storage in the desktop's Secret Service (keyring)
-- Supermicro "KVM SSL" (encrypted KVM) firmware and newer BMC generations
+- Newer Supermicro BMC generations
 - Screen recording
 - Serial over LAN (SOL)
 

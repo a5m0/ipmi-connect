@@ -15,21 +15,38 @@ const (
 	smPowerPollInterval = 15 * time.Second
 )
 
-// supermicroInsecure describes the X8-era ATEN channels, which this firmware never encrypts.
-var supermicroInsecure = []string{
-	"KVM: plain RFB, so the screen and every keystroke cross the network unencrypted",
-	"Virtual media: RC4 under a key published in the vendor's client, so disk data is effectively unencrypted",
-}
+// The ATEN channels without effective encryption. Virtual media is always RC4 under a public
+// key. The KVM is plain RFB unless the firmware's "KVM SSL" option is on, which only the ticket
+// says for sure, after login.
+const (
+	smInsecurePlainKVM = "KVM: plain RFB, so the screen and every keystroke cross the network unencrypted"
+	smInsecureMaybeKVM = "KVM: inside TLS while the BMC's \"KVM SSL\" option is on (its TLS KVM port answered); " +
+		"plain RFB, with the screen and every keystroke unencrypted, if that option is turned off"
+	smInsecureVMedia = "Virtual media: RC4 under a key published in the vendor's client, so disk data is effectively unencrypted"
+)
 
 func supermicroVendor() *Vendor {
 	return &Vendor{
 		Name:       string(bmc.TargetSupermicro),
 		DetectPort: supermicroKVMPort,
-		Probe: func(context.Context, *bmc.Endpoint) ([]trust.ProbeResult, []string, error) {
-			return nil, supermicroInsecure, nil
+		Probe: func(ctx context.Context, ep *bmc.Endpoint) ([]trust.ProbeResult, []string, error) {
+			return probeSupermicro(ctx, ep, supermicro.DefaultKVMSSLPort)
 		},
 		Connect: connectSupermicro,
 	}
+}
+
+// probeSupermicro learns the certificate of the "KVM SSL" port, if the BMC has one, so the user
+// can review it with the web server's before anything is sent.
+func probeSupermicro(ctx context.Context, ep *bmc.Endpoint, kvmSSLPort int) ([]trust.ProbeResult, []string, error) {
+	res, offered, err := supermicro.ProbeKVMSSL(ctx, ep, kvmSSLPort)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !offered {
+		return nil, []string{smInsecurePlainKVM, smInsecureVMedia}, nil
+	}
+	return []trust.ProbeResult{res}, []string{smInsecureMaybeKVM, smInsecureVMedia}, nil
 }
 
 // connectSupermicro logs in, then keeps an ATEN iKVM session up in the background.
@@ -59,10 +76,16 @@ func connectSupermicro(ctx context.Context, ep *bmc.Endpoint, user, password str
 			})
 		},
 		Channels: func() []bmc.ChannelSecurity {
-			web, ok := ep.Policy.Connections()["https"]
+			conns := ep.Policy.Connections()
+			web, ok := conns["https"]
+			kvm := bmc.ChannelSecurity{Channel: "KVM", Encryption: bmc.EncNone, Auth: bmc.AuthNone, Note: "plain RFB: screen and keystrokes are unencrypted"}
+			if client.KVMOverTLS() {
+				c, ok := conns[supermicro.KVMSSLEndpoint]
+				kvm = tlsChannel("KVM (\"KVM SSL\")", c, ok)
+			}
 			return []bmc.ChannelSecurity{
 				tlsChannel("Web interface (login, power, tickets)", web, ok),
-				{Channel: "KVM", Encryption: bmc.EncNone, Auth: bmc.AuthNone, Note: "plain RFB: screen and keystrokes are unencrypted"},
+				kvm,
 				{Channel: "Virtual media", Encryption: bmc.EncWeak, Auth: bmc.AuthNone, Note: "RC4 under a publicly known key: effectively unencrypted"},
 			}
 		},

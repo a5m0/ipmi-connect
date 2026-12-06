@@ -8,9 +8,11 @@ import (
 	"log"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/a5m0/ipmi-connect/internal/bmc"
+	"github.com/a5m0/ipmi-connect/internal/trust"
 	"github.com/a5m0/ipmi-connect/internal/vmedia"
 )
 
@@ -50,8 +52,10 @@ type Client struct {
 	web  *WebSession
 	dial func(ctx context.Context, port int) (net.Conn, error)
 
-	// Retry timing; fields so tests can shorten them.
-	retryMin, reclaimDelay, reclaimWindow time.Duration
+	// Retry and handshake timing; fields so tests can shorten them.
+	retryMin, reclaimDelay, reclaimWindow, handshakeWait time.Duration
+
+	kvmTLS atomic.Bool // the last KVM connection ran inside TLS ("KVM SSL")
 
 	mu      sync.Mutex
 	session *Session
@@ -72,6 +76,7 @@ func NewClient(ep *bmc.Endpoint, user, password string) *Client {
 		web:      NewWebSession(ep, user, password),
 		stopped:  make(chan struct{}),
 		retryMin: reconnectMin, reclaimDelay: reclaimDelay, reclaimWindow: reclaimWindow,
+		handshakeWait: handshakeTimeout,
 		dial: func(ctx context.Context, port int) (net.Conn, error) {
 			if err := ep.AllowPort(port); err != nil {
 				return nil, err
@@ -119,6 +124,12 @@ func (c *Client) Run(ctx context.Context, sink Sink) {
 		if errors.Is(err, ErrInsecureChannels) {
 			log.Printf("[Supermicro] %v", err)
 			sink.SetStatus(err.Error())
+			return
+		}
+		if isTrustError(err) {
+			// Retrying cannot help: the certificate needs the user's decision.
+			log.Printf("[Supermicro] %v", err)
+			sink.SetStatus(err.Error() + ". Disconnect and connect again to review it.")
 			return
 		}
 		var wait time.Duration
@@ -171,10 +182,6 @@ func (c *Client) serveOnce(ctx context.Context, sink Sink, reclaim bool) (hadCon
 			return false, err
 		}
 	}
-	if ticket.TLS {
-		return false, errors.New(`the BMC has "KVM SSL" enabled, which is not supported; disable it in the BMC web UI`)
-	}
-
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
@@ -182,7 +189,22 @@ func (c *Client) serveOnce(ctx context.Context, sink Sink, reclaim bool) (hadCon
 	if err != nil {
 		return false, fmt.Errorf("KVM port %d: %w", ticket.Port, err)
 	}
-	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
+	// One deadline covers the TLS handshake (if any) and the RFB handshake, so a BMC that
+	// accepts the connection and then stalls fails this attempt and Run retries.
+	_ = conn.SetDeadline(time.Now().Add(c.handshakeWait))
+	if ticket.TLS {
+		// "KVM SSL" firmware: the ticket names a TLS port (3520 by default) carrying the same
+		// RFB dialogue. The certificate goes through the device's trust policy like the web
+		// server's. The ticket comes from the trusted web session, so the flag cannot be
+		// stripped on the way.
+		tc, err := c.ep.TLSClient(ctx, conn, KVMSSLEndpoint)
+		if err != nil {
+			_ = conn.Close()
+			return false, fmt.Errorf("KVM SSL port %d: %w", ticket.Port, err)
+		}
+		conn = tc
+	}
+	c.kvmTLS.Store(ticket.TLS)
 	r := bufio.NewReader(conn)
 	info, err := handshake(r, conn, ticket)
 	if err != nil {
@@ -209,6 +231,17 @@ func (c *Client) serveOnce(ctx context.Context, sink Sink, reclaim bool) (hadCon
 		hadControl = !s.viewOnly.Load()
 	}()
 	return false, s.Run(ctx, sink)
+}
+
+// KVMOverTLS reports whether the KVM connection runs inside TLS ("KVM SSL" firmware).
+func (c *Client) KVMOverTLS() bool { return c.kvmTLS.Load() }
+
+// isTrustError reports whether err is a certificate or TLS decision the user has to make.
+func isTrustError(err error) bool {
+	var unknown *trust.UnknownCertificateError
+	var changed *trust.CertificateChangedError
+	var legacy *trust.LegacyTLSRequiredError
+	return errors.As(err, &unknown) || errors.As(err, &changed) || errors.As(err, &legacy)
 }
 
 // Logout ends the web session once the KVM socket has closed (a web logout would kick it).
