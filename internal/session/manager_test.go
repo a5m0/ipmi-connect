@@ -16,6 +16,7 @@ import (
 
 	"github.com/a5m0/ipmi-connect/internal/bmc"
 	"github.com/a5m0/ipmi-connect/internal/config"
+	"github.com/a5m0/ipmi-connect/internal/supermicro"
 	"github.com/a5m0/ipmi-connect/internal/trust"
 )
 
@@ -514,6 +515,63 @@ func TestKVMLosingTLSNeedsFreshConsent(t *testing.T) {
 }
 
 // The stats bar shows the round trip to the BMC while connected, and nothing after.
+// With KVMTLSFromTicket the probe only collects the certificate: an open TLS port is not recorded
+// as TLS on the KVM, and a missing one is not reported as a downgrade.
+func TestKVMTLSFromTicketIsLeftToTheClient(t *testing.T) {
+	bmcSrv := newFakeBMC(t, nil)
+	store := trusted(t, bmcSrv)
+	_ = store.SetConsent("127.0.0.1", false, true)
+	var open atomic.Bool
+	open.Store(true)
+	v := &fakeVendor{}
+	vend := v.vendor()
+	vend.KVMTLSFromTicket = true
+	vend.Probe = func(ctx context.Context, ep *bmc.Endpoint) ([]trust.ProbeResult, []string, error) {
+		insecure := []string{"Virtual media"}
+		if !open.Load() {
+			return nil, insecure, nil
+		}
+		dial := func(ctx context.Context) (netConn, error) { return ep.DialPort(ctx, ep.HTTPSPort) }
+		r, err := trust.ProbeWithFallback(ctx, dial, ep.Host, "kvm")
+		return []trust.ProbeResult{r}, insecure, err
+	}
+	m := NewManager(Options{Trust: store, Display: &fakeDisplay{}, Vendors: map[bmc.TargetType]*Vendor{bmc.TargetDell: vend}})
+	if _, err := m.Connect(context.Background(), req(bmcSrv.addr())); err != nil {
+		t.Fatal(err)
+	}
+	if dev, _ := store.Get("127.0.0.1"); dev.KVMTLS {
+		t.Error("an open TLS port was recorded as TLS on the KVM")
+	}
+	m.Disconnect()
+
+	_ = store.SetKVMTLS("127.0.0.1", true) // as the client does once a ticket named a TLS port
+	open.Store(false)                      // the option may use another port, which the probe does not know
+	if _, err := m.Connect(context.Background(), req(bmcSrv.addr())); err != nil {
+		t.Errorf("err = %v, want no downgrade warning from the probe", err)
+	}
+	if dev, _ := store.Get("127.0.0.1"); !dev.KVMTLS {
+		t.Error("the probe cleared what the client recorded")
+	}
+}
+
+func TestSupermicroChannelsFollowTheKVM(t *testing.T) {
+	conns := map[string]trust.Connection{
+		"https": {Version: "TLS 1.2", Auth: bmc.AuthPinned},
+		"kvm":   {Version: "TLS 1.2", Auth: bmc.AuthPinned, Fingerprint: "AB"},
+	}
+	for kvm, want := range map[supermicro.KVMSecurity]string{
+		supermicro.KVMTLS: bmc.EncTLS, supermicro.KVMPlain: bmc.EncNone, supermicro.KVMNotConnected: bmc.EncNone,
+	} {
+		ch := supermicroChannels(conns, kvm)
+		if len(ch) != 3 || ch[1].Channel != "KVM" || ch[1].Encryption != want {
+			t.Errorf("KVM state %d: channels %+v, want KVM encryption %q", kvm, ch, want)
+		}
+		if bmc.SecurityLevelOf(ch) != bmc.SecurityInsecure {
+			t.Errorf("KVM state %d: not insecure, though virtual media never is encrypted", kvm)
+		}
+	}
+}
+
 func TestConnectedSessionReportsPingUntilDisconnect(t *testing.T) {
 	bmcSrv := newFakeBMC(t, nil)
 	v := &fakeVendor{}

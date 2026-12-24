@@ -58,12 +58,13 @@ memory, or attach a debugger. We do not defend against same-user malware.
 | Silent trust on first use | TOFU needs explicit confirmation of the displayed fingerprint (UI checkbox, typed `yes`, or `--trust-fingerprint`); only fingerprints the probe observed can be pinned |
 | Certificate swapped later | `CertificateChangedError`, also when the new certificate is CA-signed; replacement needs an explicit second confirmation (`replace`) |
 | Stripping TLS from the Dell KVM channel (clearing the APCP capability bit) | Once a device's KVM port has offered TLS, a plain offer needs fresh consent with a warning, whatever was allowed before, and the client refuses it meanwhile |
+| Stripping TLS from a Supermicro "KVM SSL" KVM | Whether the KVM uses TLS, and on which port, comes from the launch ticket, fetched over the web server's verified TLS, not from which ports are open. The KVM port's certificate goes through the same `trust.Policy`. Once a device's KVM has used TLS, the client refuses a plain ticket until the device is forgotten |
 | Two app instances overwriting each other's pins | Trust store changes take a file lock and apply to the latest file; reads notice other processes' writes |
 | Downgrade to obsolete TLS | TLS 1.2+ with AEAD suites by default; TLS 1.0/1.1, or suites without forward secrecy / CBC / 3DES (static-RSA GCM or CBC, 3DES), only after per-device consent, shown in the security indicator |
 | HTTPS to HTTP downgrade | No code path uses http://; redirects to http are refused |
 | Redirect or JNLP pointing elsewhere | `bmc.Endpoint` dials only the resolved BMC address on allowed ports; redirects must stay on the same https origin; JNLP ports are range-checked and tokens length-checked |
 | DNS answers changing mid-session | The BMC is resolved once per connection; every later dial uses that address |
-| Passive eavesdropping on Supermicro KVM (plain RFB) and virtual media (RC4 with a published key), or a Dell APCP channel without TLS | **Not preventable by us.** Disclosed before connecting, requires consent, and shown persistently as "Unencrypted channels". Use a dedicated management VLAN |
+| Passive eavesdropping on Supermicro KVM (plain RFB, unless "KVM SSL" is on) and virtual media (RC4 with a published key), or a Dell APCP channel without TLS | **Not preventable by us.** Disclosed before connecting, requires consent, and shown persistently as "Unencrypted channels". Use a dedicated management VLAN |
 
 ### T4. A malicious or compromised BMC
 

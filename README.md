@@ -60,6 +60,11 @@ It has been tested on the three boards I own (the ASUS module is newer to the pr
 | Power control | Works | Status verified; commands over the KVM socket or `ipmi.cgi` | Status verified; commands over the KVM tunnel, not yet tested on hardware |
 | Virtual media | Works: ISO on CD/DVD (booted an installer), IMG on removable or floppy (read-write), Create Image, transfer graph, USB reset | Works: ISO on CD, IMG on removable or floppy (read-write), Create Image (blank or from a folder), all verified byte-exact on hardware; one drive at a time, see known issues | Works: ISO on CD, IMG on removable or floppy (read-write), verified on hardware; one drive at a time, and switching drive type waits two minutes, see known issues |
 
+**Supermicro boards with an ASPEED BMC (experimental).** Boards of the X9, X10 and A1 era run the
+same ATEN firmware family, with ASPEED video and often "KVM SSL" (the KVM inside TLS). Both are
+implemented from upstream's notes on an A1SRi-2558F and have not been tested on hardware here. See
+[docs/supermicro-aspeed.md](docs/supermicro-aspeed.md).
+
 **ASUS ASMB8-iKVM (experimental).** This module runs AMI MegaRAC SP on an ASPEED AST2400, with
 the KVM tunnelled through the web server's TLS port (`--type megarac`, or auto detection). Login,
 power status, live video, keyboard and type text are verified on one board; mouse and power
@@ -241,8 +246,10 @@ stronger: the badge reports both separately.
 | Virtual media | Same TLS channel | **RC4 under a key published in the vendor client**: effectively unencrypted |
 
 Obsolete TLS and unencrypted channels are used only after you agree for that BMC, and the header
-badge stays amber or red for the whole session. The Supermicro's own "KVM SSL" mode is not
-supported. Your password is never sent on the KVM or virtual media channels; they use one-time
+badge stays amber or red for the whole session. On Supermicro firmware with "KVM SSL" turned on, the
+KVM runs inside TLS with its certificate checked; virtual media stays effectively unencrypted, so
+the badge stays red. Once a BMC's KVM has been encrypted, ipmi-connect refuses an unencrypted one
+until you **Forget** the device and connect again. Your password is never sent on the KVM or virtual media channels; they use one-time
 tickets from the web session.
 
 ### Local console
@@ -328,7 +335,7 @@ Other tools do some of this, but none did everything I wanted: both of my boards
 ## Future plans
 
 - Optional password storage in the desktop's Secret Service (keyring)
-- Supermicro "KVM SSL" (encrypted KVM) firmware and newer BMC generations
+- Newer BMC generations
 - Screen recording
 - Serial over LAN (SOL)
 

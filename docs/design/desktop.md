@@ -145,5 +145,5 @@ desktop Secret Service through the Secret portal, not a custom vault.
 - Single-instance handoff: a second launch could ask the running instance (over a socket in
   `$XDG_RUNTIME_DIR`) for a fresh link instead of starting another server.
 - Secret Service storage for passwords, opt-in.
-- Supermicro "KVM SSL" firmware (encrypted RFB) and newer BMC generations.
+- Newer BMC generations.
 - A ChromeOS Isolated Web App front end.

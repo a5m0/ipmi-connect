@@ -492,7 +492,7 @@ func hasPins(s *trust.Store, device string) bool {
 type probeResults struct {
 	tls       []trust.ProbeResult
 	insecure  []string
-	kvmProbed bool // the vendor's channel probe completed (its absence of TLS is meaningful)
+	kvmProbed bool // the vendor's channel probe completed and its absence of TLS is meaningful
 	kvmTLS    bool // the vendor's KVM port offered TLS
 }
 
@@ -510,10 +510,10 @@ func (m *Manager) probe(ctx context.Context, ep *bmc.Endpoint, vendor *Vendor) (
 		if err != nil {
 			log.Printf("[Session] Probing the %s channels of %q: %q (checked again when they connect)", vendor.Name, ep.Host, err)
 		} else {
-			out.kvmProbed = true
+			out.kvmProbed = !vendor.KVMTLSFromTicket
 		}
 		for _, r := range extra {
-			if r.Endpoint == "kvm" {
+			if r.Endpoint == "kvm" && !vendor.KVMTLSFromTicket {
 				out.kvmTLS = true
 			}
 			if !slices.ContainsFunc(out.tls, func(x trust.ProbeResult) bool {

@@ -24,6 +24,10 @@ type Vendor struct {
 	// Probe learns the certificates of TLS channels besides the web server, and lists the
 	// channels that are not effectively encrypted. It must not authenticate.
 	Probe func(ctx context.Context, ep *bmc.Endpoint) (tls []trust.ProbeResult, insecure []string, err error)
+	// KVMTLSFromTicket means only the BMC's launch ticket, fetched after login over verified TLS,
+	// tells whether the KVM uses TLS. Probe then proves neither that it does nor that it has
+	// stopped doing so: the vendor's client remembers it and refuses a downgrade.
+	KVMTLSFromTicket bool
 	// Connect logs in and starts the session. Every connection must go through ep.
 	Connect func(ctx context.Context, ep *bmc.Endpoint, user, password string, d Display) (*Live, error)
 }

@@ -51,6 +51,17 @@ Use a test server whose host OS you can lose, on a management network.
 - [ ] A mode change (BIOS → OS) still repaints: after the resize-once-per-update change,
       the picture recovers within a second or two.
 
+## Supermicro with an ASPEED BMC and "KVM SSL" (none tested here yet)
+
+- [ ] First contact: the consent says the KVM is encrypted only if "KVM SSL" is on, and asks about
+      the KVM certificate only if it differs from the web server's.
+- [ ] With "KVM SSL" on: the log says `TLS true`, and Connection security shows the KVM as TLS with a
+      pinned certificate (the badge stays red because of virtual media).
+- [ ] ASPEED video, keyboard and mouse over that connection, and after a host reboot.
+- [ ] Turning "KVM SSL" off afterwards: the console stops with "encrypted before and now is not";
+      Forget the device, connect again and accept: the KVM works unencrypted.
+- [ ] A "KVM SSL" port other than 3520: works when it has the web server's certificate.
+
 ## ASUS ASMB8-iKVM (AMI MegaRAC)
 
 - [ ] KVM reconnect with media attached: attach the writable removable image (its host polls

@@ -293,6 +293,15 @@ func (e *Endpoint) PlainKVMAllowed() bool {
 	return d.InsecureChannels && !d.KVMTLS
 }
 
+// RememberKVMTLS records that the device's KVM has been carried by TLS, after which
+// PlainKVMAllowed refuses a plain one until the user consents afresh.
+func (e *Endpoint) RememberKVMTLS() error {
+	if d, _ := e.Policy.Store.Get(e.Policy.Device); d.KVMTLS {
+		return nil
+	}
+	return e.Policy.Store.SetKVMTLS(e.Policy.Device, true)
+}
+
 // InsecureChannelsAllowed reports whether the user has authorised channels without effective
 // encryption (plain RFB, fixed-key RC4, APCP without TLS) for this device.
 func (e *Endpoint) InsecureChannelsAllowed() bool {
