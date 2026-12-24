@@ -21,9 +21,9 @@ execFileSync('go', ['build', '-o', bin, './test/e2e/fakeapp'], { stdio: 'inherit
 const app = spawn(bin, [], { stdio: ['ignore', 'pipe', 'inherit'] });
 const url = await new Promise((resolve, reject) => {
   const rl = createInterface({ input: app.stdout });
-  rl.on('line', (l) => { if (l.startsWith('http://')) resolve(l.trim()); });
-  app.on('exit', (c) => reject(new Error(`fakeapp exited ${c}`)));
-  setTimeout(() => reject(new Error('fakeapp did not start')), 120000);
+  const timer = setTimeout(() => reject(new Error('fakeapp did not start')), 120000);
+  rl.on('line', (l) => { if (l.startsWith('http://')) { clearTimeout(timer); resolve(l.trim()); } });
+  app.on('exit', (c) => { clearTimeout(timer); reject(new Error(`fakeapp exited ${c}`)); });
 });
 const origin = new URL(url).origin;
 
