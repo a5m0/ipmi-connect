@@ -315,7 +315,7 @@ func (s *Store) lockFile() (unlock func(), err error) {
 }
 
 // WriteFileAtomic replaces path with data, readable only by the owner. Parent directories are
-// created private (0700).
+// created private (0700). Windows ignores these modes; the folder's access list applies there.
 func WriteFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

@@ -93,11 +93,11 @@ straight away), screenshots, scaling and fullscreen with keyboard lock.
 
 ## Install
 
-Pick one. Each release attaches native archives for Linux and macOS (amd64, arm64), Flatpak
+Pick one. Each release attaches native archives for Linux, macOS and Windows (amd64, arm64), Flatpak
 bundles (x86_64, aarch64), `sha256sums.txt`, CycloneDX SBOMs and build-provenance attestations;
 see [Verify a release](#verify-a-release).
 
-### Standalone executable (Linux, macOS)
+### Standalone executable (Linux, macOS, Windows)
 
 ```bash
 tar -xzf ipmi-connect_<version>_linux_amd64.tar.gz
@@ -118,6 +118,12 @@ install -Dm755 ipmi-connect-desktop ~/.local/bin/ipmi-connect-desktop
 
 On macOS, use the `darwin` archive; the first run may need **System Settings → Privacy &
 Security → Open Anyway**, because the binary is not notarised.
+
+On Windows, extract `ipmi-connect_<version>_windows_amd64.zip` (`arm64` for Windows on ARM) and
+double-click `ipmi-connect.exe`: the console opens in your browser, and a terminal window stays open
+until you quit. The program is not signed, so Windows may warn about it the first time; check the
+download first (see [Verify a release](#verify-a-release)), then choose **More info → Run anyway**.
+CI runs the tests on Windows, but nobody has reported using it with a real BMC there yet.
 
 ### Flatpak (Ubuntu and other Linux desktops)
 
@@ -249,7 +255,7 @@ openssl s_client -connect 192.0.2.10:443 </dev/null 2>/dev/null | openssl x509 -
 
 Pins and consents are stored in `known_hosts.json` in the configuration folder (on Linux
 `~/.config/ipmi-connect/`, in the Flatpak `~/.var/app/io.github.a5m0.IPMIConnect/config/ipmi-connect/`,
-on macOS `~/Library/Application Support/ipmi-connect/`). **Forget** in the connection manager
+on macOS `~/Library/Application Support/ipmi-connect/`, on Windows `%AppData%\ipmi-connect\`). **Forget** in the connection manager
 removes a device's entry.
 
 Certificate checks say *who* you are talking to. They do not make the channel's encryption any
@@ -320,10 +326,14 @@ sha256sum --check --ignore-missing sha256sums.txt
 gh attestation verify ipmi-connect_<version>_linux_amd64.tar.gz --repo a5m0/ipmi-connect
 ```
 
+On Windows, compare the output of `Get-FileHash ipmi-connect_<version>_windows_amd64.zip` in
+PowerShell with the file's line in `sha256sums.txt`.
+
 ## Uninstall
 
 - Standalone: delete the executable, and optionally `~/.config/ipmi-connect` and
-  `~/.local/share/ipmi-connect` (macOS: `~/Library/Application Support/ipmi-connect`).
+  `~/.local/share/ipmi-connect` (macOS: `~/Library/Application Support/ipmi-connect`; Windows: `%AppData%\ipmi-connect` and
+  `%LocalAppData%\ipmi-connect`).
 - Flatpak: `flatpak uninstall --user --delete-data io.github.a5m0.IPMIConnect`.
 
 ## How it was built

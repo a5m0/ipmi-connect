@@ -114,6 +114,7 @@ token and closes sockets; method-restricted routes; 4 KiB JSON bodies; 32 concur
 | Flatpak, CLI mode | OpenURI portal over the session bus, then `xdg-open` (portal-backed in the runtime) |
 | Linux / BSD | `xdg-open <url>` |
 | macOS | `open <url>` |
+| Windows | `rundll32 url.dll,FileProtocolHandler <url>` |
 | Always | the link is printed; pressing Enter on a terminal prints and opens a fresh one |
 
 The URL is passed as an argument, never through a shell, and contains only our own host, port and
@@ -121,13 +122,14 @@ code.
 
 ## Configuration storage
 
-| File | Linux | Flatpak | macOS |
-| :--- | :--- | :--- | :--- |
-| Trust store `known_hosts.json` | `$XDG_CONFIG_HOME/ipmi-connect/` (`~/.config/…`) | `~/.var/app/io.github.a5m0.IPMIConnect/config/ipmi-connect/` | `~/Library/Application Support/ipmi-connect/` |
-| Profiles `profiles.json` | same | same | same |
-| Media folder | `$XDG_DATA_HOME/ipmi-connect/media` | `~/.var/app/…/data/ipmi-connect/media` | `~/Library/Application Support/ipmi-connect/media` |
+| File | Linux | Flatpak | macOS | Windows |
+| :--- | :--- | :--- | :--- | :--- |
+| Trust store `known_hosts.json` | `$XDG_CONFIG_HOME/ipmi-connect/` (`~/.config/…`) | `~/.var/app/io.github.a5m0.IPMIConnect/config/ipmi-connect/` | `~/Library/Application Support/ipmi-connect/` | `%AppData%\ipmi-connect\` |
+| Profiles `profiles.json` | same | same | same | same |
+| Media folder | `$XDG_DATA_HOME/ipmi-connect/media` | `~/.var/app/…/data/ipmi-connect/media` | `~/Library/Application Support/ipmi-connect/media` | `%LocalAppData%\ipmi-connect\media` |
 
-Files are written atomically (temporary file, fsync, rename) with mode 0600. Profiles have no
+Files are written atomically (temporary file, fsync, rename) with mode 0600. Windows
+ignores the mode: there the access list of the user's profile folder applies. Profiles have no
 password field; passwords are never stored. A future opt-in credential store should use the
 desktop Secret Service through the Secret portal, not a custom vault.
 

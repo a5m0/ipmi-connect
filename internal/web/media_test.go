@@ -118,9 +118,9 @@ func TestMediaAPI(t *testing.T) {
 		wantCall           string
 	}{
 		{http.MethodGet, "/api/media", "", 200, ""},
-		{http.MethodPost, "/api/media/images", `{"path":"` + iso + `","read_only":true}`, 200, "add " + iso},
-		{http.MethodPost, "/api/media/images", `{"path":"` + iso + `"}`, 200, "add " + iso}, // read-only by default
-		{http.MethodPost, "/api/media/images", `{"path":"` + iso + `","read_only":false}`, 400, ""},
+		{http.MethodPost, "/api/media/images", `{"path":"` + filepath.ToSlash(iso) + `","read_only":true}`, 200, "add " + iso},
+		{http.MethodPost, "/api/media/images", `{"path":"` + filepath.ToSlash(iso) + `"}`, 200, "add " + iso}, // read-only by default
+		{http.MethodPost, "/api/media/images", `{"path":"` + filepath.ToSlash(iso) + `","read_only":false}`, 400, ""},
 		{http.MethodPost, "/api/media/images", `{"path":"/etc/passwd"}`, 400, ""},
 		{http.MethodPatch, "/api/media/images/abc", `{"read_only":false}`, 400, ""},
 		{http.MethodPatch, "/api/media/images/abc", `{"read_only":false,"confirm_writable":true}`, 200, "writable abc"},
@@ -189,8 +189,8 @@ func TestCreateImageAPI(t *testing.T) {
 	srv, h := mediaServer(t, fc)
 	dir := realTemp(t)
 	srv.Media.AddRoot(dir)
-	blank := dir + "/rescue.img"
-	rec := mediaRequest(srv, h, http.MethodPost, "/api/media/create", `{"path":"`+blank+`","size":1474560,"label":"rescue"}`)
+	blank := filepath.Join(dir, "rescue.img")
+	rec := mediaRequest(srv, h, http.MethodPost, "/api/media/create", `{"path":"`+filepath.ToSlash(blank)+`","size":1474560,"label":"rescue"}`)
 	if rec.Code != 200 {
 		t.Fatalf("blank: HTTP %d %s", rec.Code, rec.Body.String())
 	}
@@ -204,29 +204,29 @@ func TestCreateImageAPI(t *testing.T) {
 	src := filepath.Join(dir, "src")
 	_ = os.Mkdir(src, 0o700)
 	_ = os.WriteFile(src+"/a.txt", []byte("x"), 0o600)
-	rec = mediaRequest(srv, h, http.MethodPost, "/api/media/create", `{"path":"`+dir+`/files.img","folder":"`+src+`"}`)
+	rec = mediaRequest(srv, h, http.MethodPost, "/api/media/create", `{"path":"`+filepath.ToSlash(dir)+`/files.img","folder":"`+filepath.ToSlash(src)+`"}`)
 	if rec.Code != 200 {
 		t.Fatalf("folder: HTTP %d %s", rec.Code, rec.Body.String())
 	}
 
 	for _, body := range []string{
-		`{"path":"` + dir + `/x.img"}`,                             // neither size nor folder
-		`{"path":"` + dir + `/y.img","size":1474560,"folder":"/"}`, // both
+		`{"path":"` + filepath.ToSlash(dir) + `/x.img"}`,                             // neither size nor folder
+		`{"path":"` + filepath.ToSlash(dir) + `/y.img","size":1474560,"folder":"/"}`, // both
 	} {
 		if rec := mediaRequest(srv, h, http.MethodPost, "/api/media/create", body); rec.Code != 400 {
 			t.Errorf("%s: HTTP %d, want 400", body, rec.Code)
 		}
 	}
-	if rec := mediaRequest(srv, h, http.MethodPost, "/api/media/create", `{"path":"`+blank+`","size":1474560}`); rec.Code != 400 ||
+	if rec := mediaRequest(srv, h, http.MethodPost, "/api/media/create", `{"path":"`+filepath.ToSlash(blank)+`","size":1474560}`); rec.Code != 400 ||
 		!strings.Contains(rec.Body.String(), "exists") {
 		t.Errorf("overwrite: HTTP %d %s", rec.Code, rec.Body.String())
 	}
 	outside := realTemp(t)
 	for _, body := range []string{
-		`{"path":"` + outside + `/new.img","size":1474560}`,       // folder outside the roots
-		`{"path":"` + dir + `/.hidden.img","size":1474560}`,       // hidden name
-		`{"path":"` + dir + `/z.img","folder":"` + outside + `"}`, // source folder outside the roots
-		`{"path":"` + dir + `/../escape.img","size":1474560}`,     // traversal
+		`{"path":"` + filepath.ToSlash(outside) + `/new.img","size":1474560}`,                         // folder outside the roots
+		`{"path":"` + filepath.ToSlash(dir) + `/.hidden.img","size":1474560}`,                         // hidden name
+		`{"path":"` + filepath.ToSlash(dir) + `/z.img","folder":"` + filepath.ToSlash(outside) + `"}`, // source folder outside the roots
+		`{"path":"` + filepath.ToSlash(dir) + `/../escape.img","size":1474560}`,                       // traversal
 	} {
 		if rec := mediaRequest(srv, h, http.MethodPost, "/api/media/create", body); rec.Code != 400 {
 			t.Errorf("%s: HTTP %d %s, want 400", body, rec.Code, rec.Body.String())
@@ -252,14 +252,14 @@ func TestInsertByPathAddsAndMapsInOneStep(t *testing.T) {
 		wantCode     int
 		wantCalls    []string
 	}{
-		{"cd", `{"path":"` + iso + `"}`, 200, []string{"add " + iso, "map abc cd"}},
-		{"cd", `{"path":"` + iso + `"}`, 200, []string{"map abc cd"}}, // already listed: reused
-		{"removable", `{"path":"` + img + `","read_only":false}`, 400, nil},
-		{"removable", `{"path":"` + img + `","read_only":false,"confirm_writable":true}`, 200,
+		{"cd", `{"path":"` + filepath.ToSlash(iso) + `"}`, 200, []string{"add " + iso, "map abc cd"}},
+		{"cd", `{"path":"` + filepath.ToSlash(iso) + `"}`, 200, []string{"map abc cd"}}, // already listed: reused
+		{"removable", `{"path":"` + filepath.ToSlash(img) + `","read_only":false}`, 400, nil},
+		{"removable", `{"path":"` + filepath.ToSlash(img) + `","read_only":false,"confirm_writable":true}`, 200,
 			[]string{"add " + img, "map id1 removable"}},
-		{"removable", `{"path":"` + img + `"}`, 200, []string{"readonly id1", "map id1 removable"}},
+		{"removable", `{"path":"` + filepath.ToSlash(img) + `"}`, 200, []string{"readonly id1", "map id1 removable"}},
 		{"cd", `{"path":"/etc/passwd"}`, 400, nil},
-		{"cd", `{"path":"` + iso + `","image_id":"abc"}`, 400, nil},
+		{"cd", `{"path":"` + filepath.ToSlash(iso) + `","image_id":"abc"}`, 400, nil},
 	}
 	for _, st := range steps {
 		before := len(fc.callLog())

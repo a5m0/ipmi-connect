@@ -23,9 +23,11 @@ TARGETS=(
   "linux/arm64"
   "darwin/amd64"
   "darwin/arm64"
+  "windows/amd64"
+  "windows/arm64"
 )
 
-echo "==> Building ipmi-connect v${VERSION} for Linux and macOS (x86 & ARM)..."
+echo "==> Building ipmi-connect v${VERSION} for Linux, macOS and Windows (x86 & ARM)..."
 
 for target in "${TARGETS[@]}"; do
   os="${target%%/*}"
@@ -34,14 +36,16 @@ for target in "${TARGETS[@]}"; do
 
   TMP_BUILD="$DIST_DIR/build_${os}_${arch}"
   mkdir -p "$TMP_BUILD"
+  binary=ipmi-connect
+  if [[ "$os" == "windows" ]]; then binary+=.exe; fi
 
   CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build \
     -trimpath \
     -ldflags="-s -w -X main.version=${VERSION}" \
-    -o "$TMP_BUILD/ipmi-connect" \
+    -o "$TMP_BUILD/$binary" \
     "$REPO_ROOT/cmd/ipmi-connect"
 
-  files=(ipmi-connect)
+  files=("$binary")
   # Linux archives also carry the native-window build (Wails; GTK4 and WebKitGTK 6.0 are loaded
   # at run time, so it still needs no cgo). The browser build stays for CLI use and machines
   # without those libraries.
@@ -59,8 +63,15 @@ for target in "${TARGETS[@]}"; do
   cp "$REPO_ROOT/NOTICE" "$TMP_BUILD/"
   cp "$REPO_ROOT/README.md" "$TMP_BUILD/"
 
-  ARCHIVE_NAME="ipmi-connect_${VERSION}_${os}_${arch}.tar.gz"
-  tar -czf "$DIST_DIR/$ARCHIVE_NAME" -C "$TMP_BUILD" "${files[@]}" LICENSE NOTICE README.md
+  files+=(LICENSE NOTICE README.md)
+  ARCHIVE_NAME="ipmi-connect_${VERSION}_${os}_${arch}"
+  if [[ "$os" == "windows" ]]; then
+    ARCHIVE_NAME+=.zip
+    (cd "$TMP_BUILD" && zip -q "$DIST_DIR/$ARCHIVE_NAME" "${files[@]}")
+  else
+    ARCHIVE_NAME+=.tar.gz
+    tar -czf "$DIST_DIR/$ARCHIVE_NAME" -C "$TMP_BUILD" "${files[@]}"
+  fi
   rm -rf "$TMP_BUILD"
   echo "    Created $ARCHIVE_NAME"
 done
@@ -86,7 +97,7 @@ echo "==> Generating the SBOM (CycloneDX)..."
 echo "==> Generating sha256sums.txt..."
 (
   cd "$DIST_DIR"
-  files=(*.tar.gz *.cdx.json)
+  files=(*.tar.gz *.zip *.cdx.json)
   if compgen -G "*.flatpak" >/dev/null; then files+=(*.flatpak); fi
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "${files[@]}" > sha256sums.txt

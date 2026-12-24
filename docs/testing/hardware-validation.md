@@ -74,7 +74,8 @@ Use a test server whose host OS you can lose, on a management network.
 - [ ] ASPEED video, keyboard and mouse over that connection, and after a host reboot.
 - [ ] Turning "KVM SSL" off afterwards: the console stops with "encrypted before and now is not";
       Forget the device, connect again and accept: the KVM works unencrypted.
-- [ ] A "KVM SSL" port other than 3520: works when it has the web server's certificate.
+- [ ] A "KVM SSL" port other than 3520: works when it has the web server's certificate, and asks about
+      it after the login when it has its own.
 
 ## ASUS ASMB8-iKVM (AMI MegaRAC)
 
@@ -84,6 +85,8 @@ Use a test server whose host OS you can lose, on a management network.
       drive keeps serving (`op=00` lines go on), and the new KVM session gets `MEDIA_STATE 1`. Eject and re-attach an image afterwards. Repeat with the drive
       ejected. Seen on the test board: the BMC keeps the media tunnel in both cases.
 
+- [ ] Power commands: each one reports success at once, not after a 5 s wait; the log says
+      `Power command result 0`.
 - [ ] The picture looks as it did before chroma table mapping was added, in a text mode (720x400) and
       a graphical one.
 
@@ -128,6 +131,15 @@ Use a test server whose host OS you can lose, on a management network.
 
 - [ ] `ipmi-connect` (desktop mode) opens Safari/Chrome; trust store under
       `~/Library/Application Support/ipmi-connect/`.
+
+## Windows
+
+- [ ] Double-clicking `ipmi-connect.exe` opens the browser; the trust store is under
+      `%AppData%\ipmi-connect\`.
+- [ ] Connect to a BMC: video, keyboard and mouse.
+- [ ] The image picker lists the home folder without `AppData`, inserts an ISO, and offers another
+      drive given with `--media-dir D:\images`.
+- [ ] Ctrl+C and closing the terminal window both log out of the BMC.
 
 ## MegaRAC smoke test
 

@@ -54,7 +54,7 @@ func TestProfilesRoundTripWithoutPasswords(t *testing.T) {
 	if strings.Contains(strings.ToLower(string(data)), "pass") {
 		t.Errorf("profile file mentions a password: %s", data)
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %o", info.Mode().Perm())
 	}
 	if err := s2.Delete(p.ID); err != nil {
