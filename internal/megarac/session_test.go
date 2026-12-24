@@ -252,7 +252,9 @@ func TestSessionPowerRejected(t *testing.T) {
 	if err := <-last; err == nil || !strings.Contains(err.Error(), "before the BMC answered") {
 		t.Errorf("command cut off by the session's end: %v", err)
 	}
-	<-done
+	if err := <-done; err == nil {
+		t.Error("Run returned no error after STOP_SESSION")
+	}
 }
 
 // No answer is not a failure, and a late one is not taken for the next command's.
