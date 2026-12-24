@@ -17,7 +17,7 @@ const (
 	offDestWidth     = 13
 	offDestHeight    = 15
 	offTableSelector = 44
-	offTableMapping  = 45 // 1: chroma uses the luma tables (not supported by the decoder)
+	offTableMapping  = 45 // 1: chroma uses the luma tables
 	offAdvanceTable  = 47
 	offRC4           = 53
 	offMode420       = 55
@@ -41,7 +41,7 @@ func parseFrame(f []byte) (aspeed.Header, []byte, error) {
 	if f[offRC4] != 0 {
 		return aspeed.Header{}, nil, errRC4Video
 	}
-	if f[offTableMapping] != 0 {
+	if f[offTableMapping] > 1 {
 		return aspeed.Header{}, nil, fmt.Errorf("video table mapping %d is not supported", f[offTableMapping])
 	}
 	size := int(le.Uint32(f[offCompressSize:]))
@@ -55,6 +55,7 @@ func parseFrame(f []byte) (aspeed.Header, []byte, error) {
 		LumaSelector:    f[offTableSelector],
 		ChromaSelector:  f[offTableSelector],
 		AdvanceSelector: f[offAdvanceTable],
+		ChromaUsesLuma:  f[offTableMapping] == 1,
 	}
 	return h, f[frameHeaderLen : frameHeaderLen+size], nil
 }
@@ -93,7 +94,8 @@ func (a *assembler) add(payload []byte) ([]byte, error) {
 // video decodes frames. The decoder keeps the picture between frames: each one only updates the
 // blocks that changed.
 type video struct {
-	dec *aspeed.Decoder
+	config aspeed.Config
+	dec    *aspeed.Decoder
 }
 
 // decode returns the picture after applying frame f; pix aliases the decoder's buffer.
@@ -103,7 +105,7 @@ func (v *video) decode(f []byte) (w, h int, pix []byte, err error) {
 		return 0, 0, nil, err
 	}
 	if v.dec == nil {
-		v.dec = aspeed.NewDecoder()
+		v.dec = aspeed.NewDecoderWithConfig(v.config)
 	}
 	if err := v.dec.Decode(hdr, bits); err != nil {
 		return 0, 0, nil, err

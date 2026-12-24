@@ -10,6 +10,7 @@ import (
 // IVTP message types (see docs/asus-asmb8-ikvm.md).
 const (
 	typeHID               = 1
+	typeRefresh           = 5 // dedicated port only
 	typeResumeRedirection = 6
 	typeStopSession       = 8
 	typeBlankScreen       = 9
@@ -28,7 +29,12 @@ const (
 	typePowerResponse     = 36
 	typeGetUserMacro      = 40
 	typeDisplayLock       = 51
+	typeKeepAlive         = 57 // dedicated port only
+	typeConnectionDone    = 58 // dedicated port only
 )
+
+// SessionAccepted is the type of the first message a KVM port sends, for detection.
+const SessionAccepted = typeSessionAccepted
 
 const (
 	headerLen = 8
@@ -93,13 +99,18 @@ func putField(dst []byte, s string) {
 // RESUME_REDIRECTION header as the rest. The BMC keeps the session only with this exact sequence.
 func validationMessage(kvmToken, clientIP, user string) []byte {
 	p := make([]byte, validationPayload)
-	// p[0] = 0: the token is a web session token.
-	putField(p[1:1+validationTokenLen], kvmToken)
-	putField(p[1+validationTokenLen:1+validationTokenLen+validationIPLen], clientIP)
-	putField(p[1+validationTokenLen+validationIPLen:], user)
+	putValidation(p, kvmToken, clientIP, user)
 	msg := header(typeValidateSession, validationDeclared, 0)
 	msg = append(msg, p...)
 	return append(msg, header(typeResumeRedirection, 0, 0)...)
+}
+
+// putValidation fills the fields both forms of VALIDATE_VIDEO_SESSION start with.
+func putValidation(p []byte, kvmToken, clientIP, user string) {
+	// p[0] = 0: the token is a web session token.
+	putField(p[1:1+validationTokenLen], kvmToken)
+	putField(p[1+validationTokenLen:1+validationTokenLen+validationIPLen], clientIP)
+	putField(p[1+validationTokenLen+validationIPLen:validationPayload], user)
 }
 
 // AMI IUSB packets carry USB HID reports inside IVTP HID messages.

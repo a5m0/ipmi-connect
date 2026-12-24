@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/a5m0/ipmi-connect/internal/bmc"
+	"github.com/a5m0/ipmi-connect/internal/trust"
 	"github.com/a5m0/ipmi-connect/internal/vmedia"
 )
 
@@ -50,12 +51,13 @@ type Client struct {
 	web  *WebSession
 	dial func(ctx context.Context, port int) (net.Conn, error)
 
-	// Retry timing; fields so tests can shorten them.
-	retryMin, reclaimDelay, reclaimWindow time.Duration
+	// Retry and handshake timing; fields so tests can shorten them.
+	retryMin, reclaimDelay, reclaimWindow, handshakeWait time.Duration
 
 	mu      sync.Mutex
 	session *Session
 	running bool
+	kvm     KVMSecurity
 	stopped chan struct{} // closed when Run returns
 
 	// Manager provides virtual media (bmc.VirtualMedia) over ATEN Virtual Storage sessions.
@@ -72,6 +74,7 @@ func NewClient(ep *bmc.Endpoint, user, password string) *Client {
 		web:      NewWebSession(ep, user, password),
 		stopped:  make(chan struct{}),
 		retryMin: reconnectMin, reclaimDelay: reclaimDelay, reclaimWindow: reclaimWindow,
+		handshakeWait: handshakeTimeout,
 		dial: func(ctx context.Context, port int) (net.Conn, error) {
 			if err := ep.AllowPort(port); err != nil {
 				return nil, err
@@ -116,9 +119,10 @@ func (c *Client) Run(ctx context.Context, sink Sink) {
 		if ctx.Err() != nil {
 			return
 		}
-		if errors.Is(err, ErrInsecureChannels) {
-			log.Printf("[Supermicro] %v", err)
-			sink.SetStatus(err.Error())
+		if errors.Is(err, ErrInsecureChannels) || errors.Is(err, ErrKVMTLSLost) || errors.Is(err, errKVMUntrusted) {
+			// Retrying cannot help: the user has to decide.
+			log.Printf("[Supermicro] KVM stopped: %v", err)
+			sink.SetStatus("KVM stopped: " + err.Error())
 			return
 		}
 		var wait time.Duration
@@ -146,9 +150,9 @@ func (c *Client) Run(ctx context.Context, sink Sink) {
 	}
 }
 
-// ErrInsecureChannels means the KVM (plain RFB) or virtual media (RC4 under a published key)
-// channel would be used without the user's authorisation for this device.
-var ErrInsecureChannels = errors.New("this BMC's KVM and virtual media channels are not encrypted; " +
+// ErrInsecureChannels means the KVM (plain RFB unless "KVM SSL" is on) or virtual media (RC4
+// under a published key) channel would be used without the user's authorisation for this device.
+var ErrInsecureChannels = errors.New("this BMC has channels that are not encrypted; " +
 	"allow unencrypted channels for this device to connect")
 
 // serveOnce fetches a ticket, connects, authenticates and serves one session. hadControl
@@ -171,10 +175,9 @@ func (c *Client) serveOnce(ctx context.Context, sink Sink, reclaim bool) (hadCon
 			return false, err
 		}
 	}
-	if ticket.TLS {
-		return false, errors.New(`the BMC has "KVM SSL" enabled, which is not supported; disable it in the BMC web UI`)
+	if !ticket.TLS && !c.ep.PlainKVMAllowed() {
+		return false, ErrKVMTLSLost // the consent itself was checked above
 	}
-
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
@@ -182,7 +185,21 @@ func (c *Client) serveOnce(ctx context.Context, sink Sink, reclaim bool) (hadCon
 	if err != nil {
 		return false, fmt.Errorf("KVM port %d: %w", ticket.Port, err)
 	}
-	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
+	// One deadline covers the TLS handshake (if any) and the RFB handshake: a BMC that accepts
+	// the connection and then stalls must fail this attempt so Run can retry.
+	_ = conn.SetDeadline(time.Now().Add(c.handshakeWait))
+	security := KVMPlain
+	if ticket.TLS {
+		tconn, err := c.ep.TLSClient(ctx, conn, "kvm")
+		if err != nil {
+			_ = conn.Close()
+			if trust.IsTrustError(err) {
+				return false, fmt.Errorf("%w on port %d: %w", errKVMUntrusted, ticket.Port, err)
+			}
+			return false, fmt.Errorf("KVM port %d TLS handshake: %w", ticket.Port, err)
+		}
+		conn, security = tconn, KVMTLS
+	}
 	r := bufio.NewReader(conn)
 	info, err := handshake(r, conn, ticket)
 	if err != nil {
@@ -194,8 +211,9 @@ func (c *Client) serveOnce(ctx context.Context, sink Sink, reclaim bool) (hadCon
 		return false, errReclaim
 	}
 	_ = conn.SetDeadline(time.Time{})
-	log.Printf("[Supermicro] KVM connected to %q (session %d, video %v, keyboard/mouse %v)",
-		info.Name, info.SessionID, info.Video, info.KeyboardMouse)
+	c.setKVMSecurity(security)
+	log.Printf("[Supermicro] KVM connected to %q (session %d, video %v, keyboard/mouse %v, TLS %v)",
+		info.Name, info.SessionID, info.Video, info.KeyboardMouse, ticket.TLS)
 	sink.SetStatus("")
 
 	s := newSession(conn, r, info)
