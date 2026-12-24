@@ -1,9 +1,11 @@
 package supermicro
 
 import (
+	"cmp"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +18,10 @@ type fakeBMCWeb struct {
 	mu        sync.Mutex
 	password  string
 	sid       string
-	jnlpFails int // answer the first N JNLP requests with an HTML page
+	jnlpFails int  // answer the first N JNLP requests with an HTML page
+	kvmTLS    bool // "KVM SSL" is on: the ticket names a TLS port
+	kvmPort   int  // the TLS port the ticket names, if not 3520
+	tickets   int  // JNLPs handed out
 	power     []string
 	logouts   int
 	cookies   []string
@@ -43,9 +48,15 @@ func (f *fakeBMCWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `<html>please log in</html>`)
 			return
 		}
+		f.tickets++
+		ssl := ""
+		if f.kvmTLS { // the arguments an A1SRi-2558F sends
+			ssl = `<argument>623</argument><argument>0</argument><argument>0</argument>` +
+				`<argument>1</argument><argument>` + strconv.Itoa(cmp.Or(f.kvmPort, 3520)) + `</argument>`
+		}
 		_, _ = io.WriteString(w, `<jnlp><application-desc><argument>192.0.2.20</argument>`+
 			`<argument>tok</argument><argument>tok</argument><argument>null</argument>`+
-			`<argument>5900</argument></application-desc></jnlp>`)
+			`<argument>5900</argument>`+ssl+`</application-desc></jnlp>`)
 	case "/cgi/ipmi.cgi":
 		_ = r.ParseForm()
 		q := r.PostForm.Get("POWER_INFO.XML")

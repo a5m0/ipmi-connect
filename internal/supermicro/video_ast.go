@@ -19,10 +19,11 @@ const (
 // quantisation table selectors and the chroma subsampling as a big-endian u16.
 const astPrefix = 4
 
-// ATEN's subsampling codes.
+// ATEN's subsampling codes: the decimal numbers 444 and 422 (01 BC and 01 A6 on the wire), as an
+// A1SRi-2558F sends them. 422 is the ASPEED decoder's 4:2:0 macroblock mode.
 const (
-	astSubsampling444 = 0x0444
-	astSubsampling420 = 0x0422
+	astSubsampling444 = 444
+	astSubsampling420 = 422
 )
 
 // astVideo decodes ASPEED rects. The decoder keeps the picture between updates: each one only
@@ -43,7 +44,7 @@ func (v *astVideo) decode(data []byte, f *frame) error {
 	case astSubsampling420:
 		h.Mode420 = 1
 	default:
-		return fmt.Errorf("aspeed: unknown subsampling %#04x (header % x)", sub, data[:astPrefix])
+		return fmt.Errorf("aspeed: unknown subsampling %d (header % x)", sub, data[:astPrefix])
 	}
 	if v.dec == nil {
 		v.dec = aspeed.NewDecoder()

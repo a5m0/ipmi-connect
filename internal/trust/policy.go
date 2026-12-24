@@ -210,7 +210,7 @@ func ProbeWithFallback(ctx context.Context, dial func(context.Context) (net.Conn
 	}
 	conn, err = dial(ctx)
 	if err != nil {
-		return ProbeResult{}, err
+		return ProbeResult{}, errors.Join(modernErr, err) // a refused retry must not hide why the first failed
 	}
 	res, legacyErr := Probe(ctx, conn, serverName, endpoint, true)
 	if legacyErr != nil {

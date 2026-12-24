@@ -2,7 +2,8 @@ ipmi-connect
 Copyright 2026 M. Hamzah Khan
 
 Licensed under the Apache License, Version 2.0 (see LICENSE), except the files in
-internal/aspeed/, which are ported from Aspeed Technology's reference video decoder and remain
+internal/aspeed/, which are ported from Aspeed Technology's reference video decoder (and in
+megarac.go derive from upstream ipmi-connect's MegaRAC video policy, by Anton Musin) and remain
 under the Mozilla Public License 2.0 (see internal/aspeed/LICENSE).
 
 Provenance

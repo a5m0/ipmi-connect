@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/a5m0/ipmi-connect/internal/bmc"
+	"github.com/a5m0/ipmi-connect/internal/trust"
 	"github.com/a5m0/ipmi-connect/internal/vmedia"
 )
 
@@ -33,7 +34,8 @@ type Client struct {
 
 	mu       sync.Mutex
 	session  *Session
-	tunnelAt int // the web port the current KVM tunnel was opened with
+	launched Launch  // the launch the current session was opened with
+	prepared *Launch // fetched by Prepare for the first session
 	running  bool
 	stopped  chan struct{} // closed when Run returns
 
@@ -60,17 +62,22 @@ func (c *Client) openVMedia(context.Context) (vmedia.Session, error) {
 	return c.media.view(), nil
 }
 
-// dialMedia opens a drive's tunnel: it goes through the web port like the KVM and is
-// authenticated with the current KVM session's token.
+// dialMedia opens a drive's tunnel, through the web port or to the drive's own port as the KVM
+// does. It is authenticated with the current KVM session's token.
 func (c *Client) dialMedia(ctx context.Context, service string) (net.Conn, string, error) {
 	s, err := c.current()
 	if err != nil {
 		return nil, "", fmt.Errorf("virtual media needs the KVM session: %w", err)
 	}
 	c.mu.Lock()
-	webPort := c.tunnelAt
+	l := c.launched
 	c.mu.Unlock()
-	conn, err := c.tunnel(ctx, webPort, s.cred.webCookie, service)
+	var conn net.Conn
+	if l.SinglePort {
+		conn, err = c.tunnel(ctx, l.WebPort, s.cred.webCookie, service)
+	} else {
+		conn, err = dialMediaPort(ctx, c.ep, l, service)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -120,6 +127,39 @@ func (b bufferedConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 // Login authenticates to the web interface; call it before Start so bad credentials fail fast.
 func (c *Client) Login() error { return c.web.Login() }
 
+// Prepare fetches the launch for the first KVM session after Login. If the BMC has dedicated ports,
+// it returns a *bmc.UnconfirmedChannels when they need the user's consent. A failed launch is
+// left for Start to retry.
+func (c *Client) Prepare(ctx context.Context) error {
+	l, err := c.launch(ctx)
+	if err != nil {
+		log.Printf("[MegaRAC] KVM launch: %v", err)
+		return ctx.Err()
+	}
+	if !l.SinglePort {
+		if err := checkChannels(ctx, c.ep, l); err != nil {
+			return err
+		}
+	}
+	c.mu.Lock()
+	c.prepared = &l
+	c.mu.Unlock()
+	return nil
+}
+
+// Launched returns the launch of the latest KVM session; ok is false before the first.
+func (c *Client) Launched() (l Launch, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.launched, c.launched.KVMToken != ""
+}
+
+// fatal reports errors that trying again cannot cure, or must not retry.
+func fatal(err error) bool {
+	return errors.Is(err, ErrEncryptionRequired) || errors.Is(err, errUnsupportedLaunch) ||
+		errors.Is(err, ErrKVMTLSLost) || trust.IsTrustError(err)
+}
+
 // Start runs the client in the background until ctx ends. It marks the client running first,
 // so a Logout straight after still waits for the KVM session to close.
 func (c *Client) Start(ctx context.Context, sink Sink) {
@@ -138,7 +178,7 @@ func (c *Client) run(ctx context.Context, sink Sink) {
 		if ctx.Err() != nil {
 			return
 		}
-		if errors.Is(err, ErrEncryptionRequired) || errors.Is(err, errUnsupportedLaunch) {
+		if fatal(err) {
 			log.Printf("[MegaRAC] %v", err)
 			sink.SetStatus(err.Error())
 			return
@@ -159,13 +199,9 @@ func (c *Client) run(ctx context.Context, sink Sink) {
 
 var errUnsupportedLaunch = errors.New("unsupported KVM configuration")
 
-// checkLaunch accepts only the single-port KVM over TLS: it reuses the web server's trusted
-// certificate and keeps the screen and keystrokes encrypted.
+// checkLaunch refuses a single-port KVM without TLS: the web port only speaks TLS.
 func checkLaunch(l Launch) error {
-	if !l.SinglePort {
-		return fmt.Errorf("%w: the BMC uses a dedicated KVM port, which is not supported", errUnsupportedLaunch)
-	}
-	if !l.Secure {
+	if l.SinglePort && !l.Secure {
 		return fmt.Errorf("%w: the BMC offers the KVM without TLS", errUnsupportedLaunch)
 	}
 	return nil
@@ -183,26 +219,49 @@ func (c *Client) launch(ctx context.Context) (Launch, error) {
 	return c.web.Launch(c.ep.Host)
 }
 
-// serveOnce launches, tunnels and serves one KVM session.
+// nextLaunch returns the launch Prepare fetched, once, and then fresh ones.
+func (c *Client) nextLaunch(ctx context.Context) (Launch, error) {
+	c.mu.Lock()
+	l := c.prepared
+	c.prepared = nil
+	c.mu.Unlock()
+	if l != nil {
+		return *l, nil
+	}
+	return c.launch(ctx)
+}
+
+// serveOnce launches, connects and serves one KVM session.
 func (c *Client) serveOnce(ctx context.Context, sink Sink) error {
-	l, err := c.launch(ctx)
+	l, err := c.nextLaunch(ctx)
 	if err != nil {
 		return err
 	}
 	if err := checkLaunch(l); err != nil {
 		return err
 	}
-	// The tunnel shares the web server's port, so it is the port the user connects to.
-	conn, err := c.tunnel(ctx, l.WebPort, l.WebCookie, serviceVideo)
-	if err != nil {
-		return fmt.Errorf("KVM %w", err)
+	cred := credentials{kvmToken: l.KVMToken, webCookie: l.WebCookie, user: c.user}
+	var s *Session
+	if l.SinglePort {
+		// The tunnel shares the web server's port, so it is the port the user connects to.
+		conn, err := c.tunnel(ctx, l.WebPort, l.WebCookie, serviceVideo)
+		if err != nil {
+			return fmt.Errorf("KVM %w", err)
+		}
+		bc := conn.(bufferedConn)
+		if a, ok := conn.LocalAddr().(*net.TCPAddr); ok {
+			cred.clientIP = a.IP.String()
+		}
+		s = newSession(bc.Conn, bc.r, cred)
+	} else {
+		conn, err := c.dialKVM(ctx, l)
+		if err != nil {
+			return err
+		}
+		cred.clientIP, cred.clientMAC = localAddress(conn)
+		s = newDedicatedSession(conn, cred)
 	}
-	bc := conn.(bufferedConn)
-	clientIP := ""
-	if a, ok := conn.LocalAddr().(*net.TCPAddr); ok {
-		clientIP = a.IP.String()
-	}
-	s := newSession(bc.Conn, bc.r, credentials{kvmToken: l.KVMToken, webCookie: l.WebCookie, user: c.user, clientIP: clientIP})
+	c.media.setDedicated(!l.SinglePort)
 	s.onValidated = func() {
 		// A drive that outlived the previous KVM session is still connected: the pool only
 		// reports changes, so tell this session, as the old one was told when the drive came up.
@@ -213,7 +272,7 @@ func (c *Client) serveOnce(ctx context.Context, sink Sink) error {
 		}
 	}
 	c.mu.Lock()
-	c.session, c.tunnelAt = s, l.WebPort
+	c.session, c.launched = s, l
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()

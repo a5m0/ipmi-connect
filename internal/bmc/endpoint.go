@@ -185,6 +185,10 @@ func (e *Endpoint) DialPort(ctx context.Context, port int) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", netip.AddrPortFrom(e.addr, uint16(port)).String())
 }
 
+// minPing is the shortest round trip Ping reports. 0 means unknown, but it is what a coarse clock
+// (Windows) can measure on a fast network.
+const minPing = 100 * time.Microsecond
+
 // Ping times a TCP connect to the BMC's web port: one SYN/SYN-ACK round trip. Nothing is sent
 // on the connection, so it costs the BMC no login or TLS handshake.
 func (e *Endpoint) Ping(ctx context.Context) (time.Duration, error) {
@@ -193,7 +197,7 @@ func (e *Endpoint) Ping(ctx context.Context) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
-	rtt := time.Since(start)
+	rtt := max(time.Since(start), minPing)
 	_ = conn.Close()
 	return rtt, nil
 }
@@ -291,6 +295,41 @@ func (e *Endpoint) PlainKVMAllowed() bool {
 	}
 	d, _ := e.Policy.Store.Get(e.Policy.Device)
 	return d.InsecureChannels && !d.KVMTLS
+}
+
+// UnconfirmedChannels is returned by a vendor's Connect when, once logged in, it learned of
+// channels the user has not been asked about: a KVM port whose certificate is not accepted, or
+// channels without encryption. Nothing has been sent on them.
+type UnconfirmedChannels struct {
+	TLS      []trust.ProbeResult
+	Insecure []string // descriptions, for the user
+	PlainKVM bool     // the KVM itself is among Insecure
+}
+
+func (u *UnconfirmedChannels) Error() string {
+	var parts []string
+	for _, r := range u.TLS {
+		parts = append(parts, fmt.Sprintf("the certificate on %s (SHA-256 %s) is not confirmed", r.Endpoint, r.Cert.Fingerprint))
+	}
+	return strings.Join(append(parts, u.Insecure...), "; ")
+}
+
+// Unconfirmed returns an *UnconfirmedChannels if the policy does not accept what a probe of a TLS
+// channel found, or nil.
+func (e *Endpoint) Unconfirmed(r trust.ProbeResult) error {
+	if e.Policy.CheckCertificate(e.Host, r) == nil && (!r.Legacy || e.Policy.Legacy()) {
+		return nil
+	}
+	return &UnconfirmedChannels{TLS: []trust.ProbeResult{r}}
+}
+
+// RememberKVMTLS records that the device's KVM has been carried by TLS, after which
+// PlainKVMAllowed refuses a plain one until the user consents afresh.
+func (e *Endpoint) RememberKVMTLS() error {
+	if d, _ := e.Policy.Store.Get(e.Policy.Device); d.KVMTLS {
+		return nil
+	}
+	return e.Policy.Store.SetKVMTLS(e.Policy.Device, true)
 }
 
 // InsecureChannelsAllowed reports whether the user has authorised channels without effective
