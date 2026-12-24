@@ -97,8 +97,8 @@ Dependencies flow top to bottom. Each item lists its acceptance criteria.
   the repository URL from the last component (`github.com/a5m0/IPMIConnect`, which does not
   exist): a Flathub submission needs either `io.github.a5m0.ipmi-connect` or a reviewer
   exception. Decide before the first public Flatpak release; see packaging/flatpak/README.md.
-- **D11: Go 1.27.4 toolchain.** `go.mod` keeps `go 1.27.2` as the minimum and adds
-  `toolchain go1.27.4` for the net/http and crypto/x509 fixes govulncheck reported.
+- **D11: Go 1.27.5 toolchain.** `go.mod` keeps `go 1.27.2` as the minimum and adds
+  `toolchain go1.27.5` for the net/http, encoding/json and crypto/x509 fixes govulncheck reported.
 - **D12: the launch link stays in the browser's command line.** A private-file handoff would
   hide it from other local users, but Ubuntu's snap Firefox cannot read `/run/user` or hidden
   folders. The link is no longer logged on desktop launches; the residual risk is documented.

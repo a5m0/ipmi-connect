@@ -121,7 +121,7 @@ on hardware.
 
 ### From source
 
-You need Go 1.27.2 or newer (builds use the 1.27.4 toolchain named in `go.mod`).
+You need Go 1.27.2 or newer (builds use the 1.27.5 toolchain named in `go.mod`).
 
 ```bash
 go install github.com/a5m0/ipmi-connect/cmd/ipmi-connect@latest
