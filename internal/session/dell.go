@@ -10,11 +10,13 @@ import (
 	"github.com/a5m0/ipmi-connect/internal/aspeed"
 	"github.com/a5m0/ipmi-connect/internal/bmc"
 	"github.com/a5m0/ipmi-connect/internal/dell"
+	"github.com/a5m0/ipmi-connect/internal/dvc"
 	"github.com/a5m0/ipmi-connect/internal/trust"
 )
 
 const (
-	dellKVMPort             = 7578
+	dellKVMPort             = 7578 // C6220
+	idracKVMPort            = 5900 // iDRAC7/8, by default
 	dellSessionPollInterval = 15 * time.Second
 	// dellIdleFrameWait is how long to wait for the first packet of a new frame.
 	dellIdleFrameWait = 3 * time.Second
@@ -44,7 +46,8 @@ func dellVendor() *Vendor {
 		Name:       string(bmc.TargetDell),
 		DetectPort: dellKVMPort,
 		Probe: func(ctx context.Context, ep *bmc.Endpoint) ([]trust.ProbeResult, []string, error) {
-			res, tlsOffered, err := dell.ProbeKVM(ctx, ep, dellKVMPort)
+			port := firstOpenPort(ctx, ep, dellKVMPort, idracKVMPort)
+			res, tlsOffered, err := dell.ProbeKVM(ctx, ep, port)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -93,6 +96,7 @@ func connectDell(ctx context.Context, ep *bmc.Endpoint, user, password string, d
 		return fail(ctx.Err())
 	}
 
+	model, firmware := dellModel(ctx, ep, client)
 	runCtx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -101,8 +105,8 @@ func connectDell(ctx context.Context, ep *bmc.Endpoint, user, password string, d
 	var once sync.Once
 	return &Live{
 		Console:  client,
-		Model:    "Dell PowerEdge C6220 II (AST2300)",
-		Firmware: "Avocent 2.62.5",
+		Model:    model,
+		Firmware: firmware,
 		Stop: func() {
 			once.Do(func() {
 				cancel()
@@ -124,6 +128,18 @@ func connectDell(ctx context.Context, ep *bmc.Endpoint, user, password string, d
 			return append(out, tlsChannel("KVM, video and virtual media", kvm, ok))
 		},
 	}, nil
+}
+
+// dellModel names the BMC for the session's description. An iDRAC names itself; its firmware
+// version is not read.
+func dellModel(ctx context.Context, ep *bmc.Endpoint, client *dell.Client) (model, firmware string) {
+	if !client.IsIDRAC() {
+		return "Dell PowerEdge C6220 II (AST2300)", "Avocent 2.62.5"
+	}
+	if kind := dell.DiscoverIDRAC(ctx, ep); kind != "" {
+		return "Dell " + kind, ""
+	}
+	return "Dell iDRAC7/8", ""
 }
 
 // pollDellSession keeps the WebGUI session alive and refreshes the reported power state.
@@ -155,13 +171,14 @@ func setDellPower(d Display, client *dell.Client) {
 
 // streamDellVideo reassembles ASPEED frames from video packets and forwards them to the browser.
 func streamDellVideo(ctx context.Context, d Display, client *dell.Client) {
-	log.Printf("[Dell] Starting live Aspeed video streaming loop...")
+	log.Printf("[Dell] Starting live video streaming loop...")
 
 	var frames frameAssembler
 	var width, height uint16
 	lastPktTime := time.Now()
 	seenSelectors := map[[2]byte]bool{}
 	decoder := aspeed.NewDecoder()
+	dvcDecoder := dvc.NewDecoder() // iDRAC7/8 send DVC instead of ASPEED
 	decoded, fpsStart := 0, time.Now()
 
 	// send decodes a whole frame into the picture and hands it to the browsers. Every frame covers
@@ -218,6 +235,7 @@ func streamDellVideo(ctx context.Context, d Display, client *dell.Client) {
 			log.Printf("[Dell] Video stream interrupted (%v). Attempting automatic reconnection...", err)
 			d.SetStatus("Reconnecting to the KVM…")
 			frames.take() // a partial frame would decode as garbage
+			dvcDecoder.DropPartialFrame()
 			if !reconnectDell(ctx, client) {
 				return
 			}
@@ -235,6 +253,10 @@ func streamDellVideo(ctx context.Context, d Display, client *dell.Client) {
 		}
 		lastPktTime = time.Now()
 
+		if pkt.DVC != 0 {
+			sendDVC(d, dvcDecoder, pkt, &decoded)
+			continue
+		}
 		if pkt.Flags&1 != 0 {
 			if pkt.Width != width || pkt.Height != height {
 				width, height = pkt.Width, pkt.Height
@@ -246,6 +268,25 @@ func streamDellVideo(ctx context.Context, d Display, client *dell.Client) {
 			}
 		}
 		send(frames.add(pkt))
+	}
+}
+
+// sendDVC feeds one DVC packet to the decoder, which buffers a frame across packets, and hands
+// each finished frame to the browsers.
+func sendDVC(d Display, decoder *dvc.Decoder, pkt *dell.VideoPacket, decoded *int) {
+	w, h := int(pkt.Width), int(pkt.Height)
+	oldW, oldH := decoder.Size()
+	done, err := decoder.Add(pkt.DVC, w, h, pkt.Flags, pkt.Bitstream)
+	if err != nil {
+		log.Printf("[Dell] Dropping undecodable DVC frame: %v", err)
+		return
+	}
+	if w != oldW || h != oldH {
+		log.Printf("[Dell] Host video mode is %dx%d (DVC)", w, h)
+	}
+	if done {
+		*decoded++
+		d.UpdateScreen(w, h, decoder.Frame())
 	}
 }
 

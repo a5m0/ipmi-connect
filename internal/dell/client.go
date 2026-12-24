@@ -37,7 +37,7 @@ var (
 	packetBodyTimeout = 3 * time.Second
 )
 
-// Client manages authentication, KVM sessions, and power controls for Dell C6220 II BMCs.
+// Client manages authentication, KVM sessions, and power controls for Dell C6220 II BMCs and iDRAC7/8.
 type Client struct {
 	Host       string // the BMC's host name or address, for logs and the JNLP request
 	ep         *bmc.Endpoint
@@ -46,8 +46,11 @@ type Client struct {
 	HTTPClient *http.Client
 	ST1Token   string
 	ST2Token   string
-	SessionMu  sync.Mutex
-	IsLoggedIn bool
+	// tokensFromLoginReply is set when the login reply's forwardUrl carried ST1/ST2, as on iDRAC7/8.
+	// Those boards also want ST1 inside the viewer.jnlp parentheses rather than in its query.
+	tokensFromLoginReply bool
+	SessionMu            sync.Mutex
+	IsLoggedIn           bool
 
 	// JNLP KVM credentials
 	UserTokenStr string
@@ -61,6 +64,7 @@ type Client struct {
 	ClientRandom          uint32
 	ApplianceSessionToken uint32
 	AckCount              uint32
+	lastDVCPacketID       uint16 // video loop only; 0 until the first DVC packet of a connection
 	heartbeatStop         chan struct{}
 	ConnMu                sync.Mutex // guards CtrlConn, VideoConn and heartbeatStop
 	ctrlWriteMu           sync.Mutex // serialises writes on CtrlConn
@@ -120,6 +124,7 @@ func (c *Client) Reconnect() error {
 
 	// Wait briefly to allow BMC socket cleanup
 	time.Sleep(reconnectSettle)
+	c.lastDVCPacketID = 0 // a new connection confirms its colour mode again
 
 	// One-time KVM tokens are single use; get fresh ones, logging in again if the web session expired.
 	if err := c.RefreshKVMTokens(); err != nil {
@@ -140,6 +145,13 @@ func (c *Client) Reconnect() error {
 
 	log.Printf("[Dell] Reconnection successful!")
 	return nil
+}
+
+// IsIDRAC reports whether the BMC logged in like an iDRAC7/8 rather than a C6220.
+func (c *Client) IsIDRAC() bool {
+	c.SessionMu.Lock()
+	defer c.SessionMu.Unlock()
+	return c.tokensFromLoginReply
 }
 
 // PlainChannels reports whether an APCP channel ran without TLS.

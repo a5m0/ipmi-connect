@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -551,6 +552,64 @@ func TestKVMTLSFromTicketIsLeftToTheClient(t *testing.T) {
 	}
 	if dev, _ := store.Get("127.0.0.1"); !dev.KVMTLS {
 		t.Error("the probe cleared what the client recorded")
+	}
+}
+
+// A KVM port with its own certificate is new, not changed, until one has been accepted for the
+// device; from then on another one is a change.
+func TestKVMCertificateIsNewUntilOneWasAccepted(t *testing.T) {
+	bmcSrv := newFakeBMC(t, nil)
+	kvmCert := func() *httptest.Server {
+		srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+		srv.TLS = &tls.Config{Certificates: []tls.Certificate{rsaCert(t)}, MinVersion: tls.VersionTLS12}
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	kvm, other := kvmCert(), kvmCert()
+	var current atomic.Pointer[httptest.Server]
+	current.Store(kvm)
+
+	store := trusted(t, bmcSrv) // only the web server's certificate, as after detection by web
+	vend := (&fakeVendor{}).vendor()
+	vend.Probe = func(ctx context.Context, ep *bmc.Endpoint) ([]trust.ProbeResult, []string, error) {
+		dial := func(ctx context.Context) (netConn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", current.Load().Listener.Addr().String())
+		}
+		r, err := trust.ProbeWithFallback(ctx, dial, ep.Host, "kvm")
+		return []trust.ProbeResult{r}, nil, err
+	}
+	m := NewManager(Options{Trust: store, Display: &fakeDisplay{}, Vendors: map[bmc.TargetType]*Vendor{bmc.TargetDell: vend}})
+	decision := func(r Request) CertDecision {
+		t.Helper()
+		_, err := m.Connect(context.Background(), r)
+		var need *ConsentRequired
+		if !errors.As(err, &need) || len(need.Certificates) != 1 {
+			t.Fatalf("err = %v, want one certificate decision", err)
+		}
+		noPassword(t, bmcSrv)
+		return need.Certificates[0]
+	}
+
+	r := req(bmcSrv.addr())
+	d := decision(r)
+	if d.Status != "unknown" || d.Endpoint != "kvm" || d.Reason == "" {
+		t.Errorf("first KVM certificate: %+v, want an unknown one with a reason", d)
+	}
+	r.TrustFingerprints = []string{d.Cert.Fingerprint}
+	if _, err := m.Connect(context.Background(), r); err != nil {
+		t.Fatalf("Connect after confirming: %v", err)
+	}
+	<-bmcSrv.passwords
+	if dev, _ := store.Get("127.0.0.1"); len(dev.Fingerprints) != 2 || !dev.KVMTLS {
+		t.Errorf("stored %+v, want both certificates pinned", dev)
+	}
+	m.Disconnect()
+
+	current.Store(other)
+	r.TrustFingerprints = []string{trust.Fingerprint(other.Certificate())} // confirming is not enough
+	if d := decision(r); d.Status != "changed" {
+		t.Errorf("a different KVM certificate later: status %q, want changed", d.Status)
 	}
 }
 

@@ -166,7 +166,7 @@ Dependencies flow top to bottom. Each item lists its acceptance criteria.
 | R7 | One stored consent silently accepted a later TLS strip on the Dell KVM port | Low | Fixed: KVM TLS remembered, downgrade re-asks |
 | R8 | No probe handshake deadline; portal response sender unchecked; binding WaitGroup misuse | Info | Fixed |
 | R8 | Fixed CLI port could be squatted after exit | Info | Documented |
-| R8 | Banner-detected vendor may show a second certificate as "changed" | Info | Open (edge case: only when ports did not identify the vendor) |
+| R8 | Banner-detected vendor may show a second certificate as "changed" | Low | Fixed: a KVM certificate is reported as changed only once one has been accepted for the device (auto-detected iDRACs always took this path) |
 | R9 | Intermediate-folder symlink race in shared writable media folders | Suspicion | Documented |
 
 ## Test results (development environment, 2026-11-18)

@@ -349,7 +349,7 @@ func (m *Manager) connect(ctx context.Context, req Request) (*Live, *bmc.Endpoin
 	}
 
 	if vendor == nil { // ports did not tell; ask the (now trusted) web server
-		vendor = m.vendors[detectByBanner(ctx, ep)]
+		vendor = m.vendors[detectByWeb(ctx, ep, m.vendors)]
 		if vendor == nil {
 			return nil, nil, nil, &InputError{errors.New("could not detect the BMC type; choose Dell, Supermicro or AMI MegaRAC")}
 		}
@@ -405,6 +405,7 @@ func (m *Manager) establishTrust(ctx context.Context, ep *bmc.Endpoint, vendor *
 		}
 	}
 
+	dev, _ := m.opts.Trust.Get(ep.Policy.Device)
 	var toTrust, toReplace []string
 	for _, r := range results.tls {
 		certErr := ep.Policy.CheckCertificate(ep.Host, r)
@@ -418,6 +419,18 @@ func (m *Manager) establishTrust(ctx context.Context, ep *bmc.Endpoint, vendor *
 			} else {
 				need.Certificates = append(need.Certificates, CertDecision{
 					Endpoint: r.Endpoint, Status: "unknown", Cert: r.Cert, Reason: unknown.Reason, Protocol: r.Version, Cipher: r.Cipher,
+				})
+			}
+		case errors.As(certErr, &changed) && r.Endpoint == "kvm" && !dev.KVMTLS:
+			// The pins are the web server's: no KVM certificate has been accepted for this device,
+			// so this one is new rather than changed. That is the usual case when the vendor was
+			// identified only after the web server was trusted.
+			if confirmed[r.Cert.Fingerprint] {
+				toTrust = append(toTrust, r.Cert.Fingerprint)
+			} else {
+				need.Certificates = append(need.Certificates, CertDecision{
+					Endpoint: r.Endpoint, Status: "unknown", Cert: r.Cert, Protocol: r.Version, Cipher: r.Cipher,
+					Reason: "the KVM port has its own certificate, which you have not confirmed yet",
 				})
 			}
 		case errors.As(certErr, &changed):
@@ -435,7 +448,6 @@ func (m *Manager) establishTrust(ctx context.Context, ep *bmc.Endpoint, vendor *
 			need.LegacyTLS = append(need.LegacyTLS, fmt.Sprintf("%s (%s, %s)", r.Endpoint, r.Version, r.Cipher))
 		}
 	}
-	dev, _ := m.opts.Trust.Get(ep.Policy.Device)
 	kvmTLS := results.kvmTLS
 	downgraded := results.kvmProbed && !kvmTLS && dev.KVMTLS
 	if len(results.insecure) > 0 && !req.AllowInsecureChannels && (downgraded || !ep.InsecureChannelsAllowed()) {

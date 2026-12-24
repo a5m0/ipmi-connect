@@ -51,6 +51,20 @@ Use a test server whose host OS you can lose, on a management network.
 - [ ] A mode change (BIOS → OS) still repaints: after the resize-once-per-update change,
       the picture recovers within a second or two.
 
+## Dell iDRAC7/8 (none tested here yet)
+
+- [ ] Type "Detect" finds it: the log says `is an iDRAC8` (or 7), and the console shows that model.
+- [ ] Choosing Dell by hand works too, and asks for all certificates in one dialog.
+- [ ] Whether the KVM port (5900) presents the web server's certificate. If not, "Detect" asks about
+      it in a second dialog, as a new certificate, not a CHANGED one. Record it.
+- [ ] Video for several minutes with a static and a busy screen, and through a host reboot (text and
+      graphics modes); colours look right.
+- [ ] Keyboard, mouse, macros, power status and actions.
+- [ ] Virtual media in attach mode Attached and Auto-attach; in Detached the error says what to set.
+- [ ] Disconnect logs out: no session is left under iDRAC Settings > Sessions.
+- [ ] A virtual console port changed in the iDRAC's settings: works with **Dell** or **Detect** when
+      the KVM has the web server's certificate.
+
 ## Supermicro with an ASPEED BMC and "KVM SSL" (none tested here yet)
 
 - [ ] First contact: the consent says the KVM is encrypted only if "KVM SSL" is on, and asks about

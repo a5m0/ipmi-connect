@@ -1,6 +1,6 @@
 # ipmi-connect
 
-A browser console for old Dell (Avocent), Supermicro (ATEN) and ASUS (AMI MegaRAC) server BMCs, so you never have to fight Java Web Start again. One Go binary: video, keyboard, mouse, power control and virtual media, all in a normal browser tab.
+A browser console for old Dell (Avocent, iDRAC7 and iDRAC8), Supermicro (ATEN) and ASUS (AMI MegaRAC) server BMCs, so you never have to fight Java Web Start again. One Go binary: video, keyboard, mouse, power control and virtual media, all in a normal browser tab.
 
 ![The ipmi-connect console showing a Linux host with a virtual CD attached](docs/images/console.png)
 
@@ -59,6 +59,16 @@ It has been tested on the three boards I own (the ASUS module is newer to the pr
 | Macros (Ctrl+Alt+Del, F-keys…) | Works | Implemented | Implemented |
 | Power control | Works | Status verified; commands over the KVM socket or `ipmi.cgi` | Status verified; commands over the KVM tunnel, not yet tested on hardware |
 | Virtual media | Works: ISO on CD/DVD (booted an installer), IMG on removable or floppy (read-write), Create Image, transfer graph, USB reset | Works: ISO on CD, IMG on removable or floppy (read-write), Create Image (blank or from a folder), all verified byte-exact on hardware; one drive at a time, see known issues | Works: ISO on CD, IMG on removable or floppy (read-write), verified on hardware; one drive at a time, and switching drive type waits two minutes, see known issues |
+
+**Dell PowerEdge with iDRAC7 or iDRAC8 (experimental).** The support comes from
+[upstream](https://github.com/mhamzahkhan/ipmi-connect), which tested video, keyboard, mouse, power
+and booting from a virtual CD on a PowerEdge R230 (iDRAC8 firmware 2.86). It has not been tested on
+hardware here, where detection, certificate checks and session handling differ from upstream's.
+Other 13th-generation servers with iDRAC8 (such as the R330, R430, R530, R630, R730, R830, R930,
+T130 to T630) and 12th-generation ones with iDRAC7 (R320, R420, R520, R620, R720, R820, T320, T420,
+T620) use the same protocols and probably work. The virtual console needs an iDRAC Enterprise
+licence, and virtual media needs its attach mode set to Attached or Auto-attach. See
+[docs/protocols.md](docs/protocols.md), section 1.13.
 
 **Supermicro boards with an ASPEED BMC (experimental).** Boards of the X9, X10 and A1 era run the
 same ATEN firmware family, with ASPEED video and often "KVM SSL" (the KVM inside TLS). Both are
@@ -325,7 +335,7 @@ Other tools do some of this, but none did everything I wanted: both of my boards
 | Project | What it does | Why it didn't fit |
 | :--- | :--- | :--- |
 | [smkvm](https://github.com/glennswest/smkvm) | Native macOS console for ATEN iKVM (X8/X9/X10) | macOS only; no virtual media |
-| [modern-idrac-client](https://github.com/the-curve-consulting/modern-idrac-client) | Go client and console for Dell iDRAC6/7/8/9 | Targets iDRACs, which the C6220's BMC is not; no Supermicro |
+| [modern-idrac-client](https://github.com/the-curve-consulting/modern-idrac-client) | Go client and console for Dell iDRAC6/7/8/9 | iDRACs only; its virtual media and power control need Redfish; no Supermicro |
 | [idrac-6-rs](https://github.com/SeineEloquenz/idrac-6-rs) | Java-free iDRAC6 console via a VNC bridge | iDRAC6 only; no virtual media or power control |
 | [idrac-kvmclient](https://github.com/Informatic/idrac-kvmclient) | Python iDRAC KVM client with a VNC proxy | iDRAC only; virtual media listed as missing |
 | [noVNC ATEN fork](https://github.com/kelleyk/noVNC) | noVNC with ATEN iKVM support | Video and input only; last updated in 2017 |
@@ -371,6 +381,7 @@ internal/
   aspeed/              ASPEED video decoder (Go port of Aspeed's MPL-2.0 reference)
   vmedia/              Virtual media manager: local image library, drives, transfer stats
   avmp/                Dell (Avocent AVMP) virtual media client
+  dvc/                 Avocent DVC video decoder (iDRAC7/8)
   atenvm/              Supermicro (ATEN Virtual Storage) virtual media client
   diskimage/           FAT image creation (blank, or from a folder)
   textkeys/            Text to USB HID key presses (US layout)

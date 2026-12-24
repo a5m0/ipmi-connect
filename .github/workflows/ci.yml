@@ -114,6 +114,7 @@ jobs:
           - { pkg: ./internal/dell, target: FuzzReadPacket }
           - { pkg: ./internal/dell, target: FuzzParseVideoFrame }
           - { pkg: ./internal/dell, target: FuzzParseVMCredentials }
+          - { pkg: ./internal/dvc, target: FuzzAdd }
           - { pkg: ./internal/supermicro, target: FuzzReadMessage }
           - { pkg: ./internal/supermicro, target: FuzzHandshake }
           - { pkg: ./internal/supermicro, target: FuzzParseTicket }

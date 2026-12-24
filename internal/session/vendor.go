@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/a5m0/ipmi-connect/internal/bmc"
+	"github.com/a5m0/ipmi-connect/internal/dell"
 	"github.com/a5m0/ipmi-connect/internal/trust"
 )
 
@@ -21,6 +22,8 @@ type Vendor struct {
 	Name string
 	// DetectPort, if open, identifies the vendor.
 	DetectPort int
+	// DetectRFB means DetectPort identifies the vendor only if the server there speaks RFB.
+	DetectRFB bool
 	// Probe learns the certificates of TLS channels besides the web server, and lists the
 	// channels that are not effectively encrypted. It must not authenticate.
 	Probe func(ctx context.Context, ep *bmc.Endpoint) (tls []trust.ProbeResult, insecure []string, err error)
@@ -51,25 +54,83 @@ type Live struct {
 const (
 	probeDialTimeout = 1500 * time.Millisecond
 	probeHTTPTimeout = 5 * time.Second
+	// rfbBannerTimeout is how long an RFB server may take to send its version.
+	rfbBannerTimeout = 2 * time.Second
 )
 
-// detectByPort identifies the vendor from its open KVM port. It sends nothing.
+// portOpen reports whether the BMC accepts connections on port. It sends nothing.
+func portOpen(ctx context.Context, ep *bmc.Endpoint, port int) bool {
+	conn, err := dialProbe(ctx, ep, port)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+// firstOpenPort returns the first of ports that accepts connections, or ports[0] if none does.
+func firstOpenPort(ctx context.Context, ep *bmc.Endpoint, ports ...int) int {
+	for _, p := range ports {
+		if portOpen(ctx, ep, p) {
+			return p
+		}
+	}
+	return ports[0]
+}
+
+func dialProbe(ctx context.Context, ep *bmc.Endpoint, port int) (netConn, error) {
+	if err := ep.AllowPort(port); err != nil {
+		return nil, err
+	}
+	dctx, cancel := context.WithTimeout(ctx, probeDialTimeout)
+	defer cancel()
+	return ep.DialPort(dctx, port)
+}
+
+// speaksRFB reports whether the server on conn opens with an RFB version, as ATEN's plain KVM
+// does. An iDRAC on the same port waits for the client to speak first.
+func speaksRFB(conn netConn) bool {
+	_ = conn.SetReadDeadline(time.Now().Add(rfbBannerTimeout))
+	magic := make([]byte, 4)
+	_, err := io.ReadFull(conn, magic)
+	return err == nil && string(magic) == "RFB "
+}
+
+// detectByPort identifies the vendor from its open KVM port. It sends nothing. iDRAC7/8 share
+// ATEN's port, so an open one that does not speak RFB identifies nobody: detectByWeb decides.
 func detectByPort(ctx context.Context, ep *bmc.Endpoint, vendors map[bmc.TargetType]*Vendor) bmc.TargetType {
 	for _, t := range []bmc.TargetType{bmc.TargetDell, bmc.TargetSupermicro} {
 		v := vendors[t]
 		if v == nil || v.DetectPort == 0 {
 			continue
 		}
-		if err := ep.AllowPort(v.DetectPort); err != nil {
+		conn, err := dialProbe(ctx, ep, v.DetectPort)
+		if err != nil {
 			continue
 		}
-		dctx, cancel := context.WithTimeout(ctx, probeDialTimeout)
-		conn, err := ep.DialPort(dctx, v.DetectPort)
-		cancel()
-		if err == nil {
-			conn.Close()
+		known := !v.DetectRFB || speaksRFB(conn)
+		_ = conn.Close()
+		if known {
 			return t
 		}
+	}
+	return ""
+}
+
+// detectByWeb asks the web server what it is: first whether it is an iDRAC, then its banner, and
+// failing both, whether the port ATEN uses is open. Call it only once the web server's
+// certificate is trusted: ep's client enforces the policy.
+func detectByWeb(ctx context.Context, ep *bmc.Endpoint, vendors map[bmc.TargetType]*Vendor) bmc.TargetType {
+	if kind := dell.DiscoverIDRAC(ctx, ep); kind != "" {
+		log.Printf("[Session] %q is an %s", ep.Host, kind)
+		return bmc.TargetDell
+	}
+	if t := detectByBanner(ctx, ep); t != "" {
+		return t
+	}
+	// For example ATEN firmware that carries its KVM in TLS on this port, so it sent no RFB banner.
+	if v := vendors[bmc.TargetSupermicro]; v != nil && v.DetectPort != 0 && portOpen(ctx, ep, v.DetectPort) {
+		return bmc.TargetSupermicro
 	}
 	return ""
 }

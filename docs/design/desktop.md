@@ -55,8 +55,8 @@ sequenceDiagram
     UI->>S: POST /api/connect {address, user, password, vendor}
     S->>M: Connect
     M->>M: ParseAddress, resolve once (bmc.Endpoint)
-    M->>B: port checks 7578 / 5900 (no data) for auto-detection
-    M->>B: TLS probe 443 (modern, then legacy); Dell: APCP greeting + TLS probe 7578
+    M->>B: port checks 7578 / 5900 (sends no data) for auto-detection
+    M->>B: TLS probe 443 (modern, then legacy); Dell: APCP greeting + TLS probe 7578 (iDRAC7/8: 5900)
     Note over M: no credential has been sent
     alt unknown/changed cert, legacy TLS or insecure channel not yet consented
         M-->>S: ConsentRequired

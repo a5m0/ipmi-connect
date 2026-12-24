@@ -1,4 +1,5 @@
-// Package dell is a client for the Avocent firmware on Dell C6220 II BMCs (ASPEED AST2300).
+// Package dell is a client for the Avocent firmware on Dell C6220 II BMCs (ASPEED AST2300) and on
+// iDRAC7/8.
 //
 // The KVM uses two TLS sockets on port 7578: a control channel (mode 3) for auth,
 // input and heartbeats, and a video channel (mode 4) that streams ASPEED bitstream

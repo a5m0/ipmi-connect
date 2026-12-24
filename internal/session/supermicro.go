@@ -30,6 +30,7 @@ func supermicroVendor() *Vendor {
 	return &Vendor{
 		Name:       string(bmc.TargetSupermicro),
 		DetectPort: supermicroKVMPort,
+		DetectRFB:  true,
 		Probe: func(ctx context.Context, ep *bmc.Endpoint) ([]trust.ProbeResult, []string, error) {
 			if res, ok := supermicro.ProbeKVMTLS(ctx, ep); ok {
 				return []trust.ProbeResult{res}, []string{supermicroMaybeTLS, supermicroMedia}, nil
