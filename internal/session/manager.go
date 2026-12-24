@@ -362,13 +362,40 @@ func (m *Manager) connect(ctx context.Context, req Request) (*Live, *bmc.Endpoin
 		return nil, nil, nil, ctx.Err()
 	}
 
-	log.Printf("[Session] Logging in to %q (%s) as %q", ep.Host, vendor.Name, req.User)
-	live, err := vendor.Connect(ctx, ep, req.User, req.Password, m.opts.Display)
-	if err != nil {
-		return nil, nil, nil, err
+	for attempt := 1; ; attempt++ {
+		log.Printf("[Session] Logging in to %q (%s) as %q", ep.Host, vendor.Name, req.User)
+		live, err := vendor.Connect(ctx, ep, req.User, req.Password, m.opts.Display)
+		if err == nil {
+			live.Host = ep.Host
+			return live, ep, vendor, nil
+		}
+		// Only the login revealed these channels: ask about them now, or connect again if req
+		// already carries the decisions.
+		var found *bmc.UnconfirmedChannels
+		if !errors.As(err, &found) || attempt == maxConnectAttempts || ctx.Err() != nil {
+			return nil, nil, nil, err
+		}
+		if err := m.confirmFound(ctx, ep, vendor, req, found); err != nil {
+			return nil, nil, nil, err
+		}
 	}
-	live.Host = ep.Host
-	return live, ep, vendor, nil
+}
+
+// maxConnectAttempts bounds the logins of one Connect: each round settles the channels the last
+// one found.
+const maxConnectAttempts = 3
+
+// confirmFound applies the user's decisions to channels found after login. The web server is
+// probed again so that replacing a certificate keeps the web server's.
+func (m *Manager) confirmFound(ctx context.Context, ep *bmc.Endpoint, vendor *Vendor, req Request, found *bmc.UnconfirmedChannels) error {
+	results, err := m.probe(ctx, ep, nil)
+	if err != nil {
+		return err
+	}
+	results.addTLS(found.TLS, vendor)
+	results.insecure = found.Insecure
+	results.kvmProbed = found.PlainKVM
+	return m.decide(ep, vendor, req, results)
 }
 
 func (m *Manager) chooseVendor(ctx context.Context, ep *bmc.Endpoint, name string) (*Vendor, error) {
@@ -394,6 +421,12 @@ func (m *Manager) establishTrust(ctx context.Context, ep *bmc.Endpoint, vendor *
 	if err != nil {
 		return err
 	}
+	return m.decide(ep, vendor, req, results)
+}
+
+// decide weighs what probing found against the policy and req's decisions: it returns
+// *ConsentRequired if any is missing, and otherwise records them.
+func (m *Manager) decide(ep *bmc.Endpoint, vendor *Vendor, req Request, results probeResults) error {
 	need := &ConsentRequired{Device: ep.Policy.Device}
 	if vendor != nil {
 		need.Vendor = vendor.Name
@@ -508,6 +541,20 @@ type probeResults struct {
 	kvmTLS    bool // the vendor's KVM port offered TLS
 }
 
+// addTLS adds a vendor's TLS channels, leaving out those with nothing new to decide.
+func (p *probeResults) addTLS(extra []trust.ProbeResult, vendor *Vendor) {
+	for _, r := range extra {
+		if r.Endpoint == "kvm" && !vendor.KVMTLSFromTicket {
+			p.kvmTLS = true
+		}
+		if !slices.ContainsFunc(p.tls, func(x trust.ProbeResult) bool {
+			return x.Cert.Fingerprint == r.Cert.Fingerprint && x.Legacy == r.Legacy
+		}) {
+			p.tls = append(p.tls, r)
+		}
+	}
+}
+
 // probe learns the certificates of the web server and the vendor's TLS channels.
 func (m *Manager) probe(ctx context.Context, ep *bmc.Endpoint, vendor *Vendor) (probeResults, error) {
 	var out probeResults
@@ -524,16 +571,7 @@ func (m *Manager) probe(ctx context.Context, ep *bmc.Endpoint, vendor *Vendor) (
 		} else {
 			out.kvmProbed = !vendor.KVMTLSFromTicket
 		}
-		for _, r := range extra {
-			if r.Endpoint == "kvm" && !vendor.KVMTLSFromTicket {
-				out.kvmTLS = true
-			}
-			if !slices.ContainsFunc(out.tls, func(x trust.ProbeResult) bool {
-				return x.Cert.Fingerprint == r.Cert.Fingerprint && x.Legacy == r.Legacy
-			}) {
-				out.tls = append(out.tls, r)
-			}
-		}
+		out.addTLS(extra, vendor)
 		out.insecure = insecure
 	}
 	return out, nil

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net"
 	"sync"
@@ -52,7 +53,7 @@ func dellVendor() *Vendor {
 				return nil, nil, err
 			}
 			if !tlsOffered {
-				return nil, []string{"KVM, video and virtual media (the BMC offers no TLS on its KVM port)"}, nil
+				return nil, []string{dellPlainKVM}, nil
 			}
 			return []trust.ProbeResult{res}, nil, nil
 		},
@@ -86,6 +87,9 @@ func connectDell(ctx context.Context, ep *bmc.Endpoint, user, password string, d
 		}
 		log.Printf("[Dell] Connecting the %s...", s.name)
 		if err := s.run(); err != nil {
+			if found := unconfirmedDellKVM(ctx, ep, client.VPort, err); found != nil {
+				err = found
+			}
 			return fail(err)
 		}
 	}
@@ -129,6 +133,22 @@ func connectDell(ctx context.Context, ep *bmc.Endpoint, user, password string, d
 		},
 	}, nil
 }
+
+// unconfirmedDellKVM turns a refusal of the KVM port named by the BMC, which the probe before login
+// may not have known, into a question for the user. It returns nil for any other failure.
+func unconfirmedDellKVM(ctx context.Context, ep *bmc.Endpoint, port int, err error) error {
+	switch {
+	case errors.Is(err, dell.ErrPlainAPCP):
+		return &bmc.UnconfirmedChannels{Insecure: []string{dellPlainKVM}, PlainKVM: true}
+	case trust.IsTrustError(err):
+		if r, ok, perr := dell.ProbeKVM(ctx, ep, port); perr == nil && ok {
+			return ep.Unconfirmed(r)
+		}
+	}
+	return nil
+}
+
+const dellPlainKVM = "KVM, video and virtual media (the BMC offers no TLS on its KVM port)"
 
 // dellModel names the BMC for the session's description. An iDRAC names itself; its firmware
 // version is not read.

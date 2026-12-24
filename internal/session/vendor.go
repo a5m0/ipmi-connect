@@ -12,6 +12,7 @@ import (
 
 	"github.com/a5m0/ipmi-connect/internal/bmc"
 	"github.com/a5m0/ipmi-connect/internal/dell"
+	"github.com/a5m0/ipmi-connect/internal/megarac"
 	"github.com/a5m0/ipmi-connect/internal/trust"
 )
 
@@ -20,7 +21,7 @@ type netConn = net.Conn
 // Vendor is one BMC family's implementation.
 type Vendor struct {
 	Name string
-	// DetectPort, if open, identifies the vendor.
+	// DetectPort, if open, identifies the vendor, though perhaps only after other checks.
 	DetectPort int
 	// DetectRFB means DetectPort identifies the vendor only if the server there speaks RFB.
 	DetectRFB bool
@@ -56,6 +57,8 @@ const (
 	probeHTTPTimeout = 5 * time.Second
 	// rfbBannerTimeout is how long an RFB server may take to send its version.
 	rfbBannerTimeout = 2 * time.Second
+	// ivtpGreetingTimeout is how long a MegaRAC KVM port may take to send its first message.
+	ivtpGreetingTimeout = time.Second
 )
 
 // portOpen reports whether the BMC accepts connections on port. It sends nothing.
@@ -96,8 +99,18 @@ func speaksRFB(conn netConn) bool {
 	return err == nil && string(magic) == "RFB "
 }
 
+// speaksIVTP reports whether the server on conn opens with MegaRAC's "session accepted" message. A
+// Dell on the same port (7578) waits for the client to speak first.
+func speaksIVTP(conn netConn) bool {
+	_ = conn.SetReadDeadline(time.Now().Add(ivtpGreetingTimeout))
+	kind := make([]byte, 2)
+	_, err := io.ReadFull(conn, kind)
+	return err == nil && kind[0] == megarac.SessionAccepted && kind[1] == 0
+}
+
 // detectByPort identifies the vendor from its open KVM port. It sends nothing. iDRAC7/8 share
 // ATEN's port, so an open one that does not speak RFB identifies nobody: detectByWeb decides.
+// MegaRAC without KVM encryption shares Dell's.
 func detectByPort(ctx context.Context, ep *bmc.Endpoint, vendors map[bmc.TargetType]*Vendor) bmc.TargetType {
 	for _, t := range []bmc.TargetType{bmc.TargetDell, bmc.TargetSupermicro} {
 		v := vendors[t]
@@ -107,6 +120,10 @@ func detectByPort(ctx context.Context, ep *bmc.Endpoint, vendors map[bmc.TargetT
 		conn, err := dialProbe(ctx, ep, v.DetectPort)
 		if err != nil {
 			continue
+		}
+		if t == bmc.TargetDell && speaksIVTP(conn) {
+			_ = conn.Close()
+			return bmc.TargetMegaRAC
 		}
 		known := !v.DetectRFB || speaksRFB(conn)
 		_ = conn.Close()
@@ -118,7 +135,7 @@ func detectByPort(ctx context.Context, ep *bmc.Endpoint, vendors map[bmc.TargetT
 }
 
 // detectByWeb asks the web server what it is: first whether it is an iDRAC, then its banner, and
-// failing both, whether the port ATEN uses is open. Call it only once the web server's
+// failing both, whether the port MegaRAC or ATEN uses is open. Call it only once the web server's
 // certificate is trusted: ep's client enforces the policy.
 func detectByWeb(ctx context.Context, ep *bmc.Endpoint, vendors map[bmc.TargetType]*Vendor) bmc.TargetType {
 	if kind := dell.DiscoverIDRAC(ctx, ep); kind != "" {
@@ -128,9 +145,11 @@ func detectByWeb(ctx context.Context, ep *bmc.Endpoint, vendors map[bmc.TargetTy
 	if t := detectByBanner(ctx, ep); t != "" {
 		return t
 	}
-	// For example ATEN firmware that carries its KVM in TLS on this port, so it sent no RFB banner.
-	if v := vendors[bmc.TargetSupermicro]; v != nil && v.DetectPort != 0 && portOpen(ctx, ep, v.DetectPort) {
-		return bmc.TargetSupermicro
+	// For ATEN, that is firmware that carries its KVM in TLS on this port, so it sent no RFB banner.
+	for _, t := range []bmc.TargetType{bmc.TargetMegaRAC, bmc.TargetSupermicro} {
+		if v := vendors[t]; v != nil && v.DetectPort != 0 && portOpen(ctx, ep, v.DetectPort) {
+			return t
+		}
 	}
 	return ""
 }
@@ -138,8 +157,7 @@ func detectByWeb(ctx context.Context, ep *bmc.Endpoint, vendors map[bmc.TargetTy
 // maxBannerBody bounds how much of the login page detection reads.
 const maxBannerBody = 64 << 10
 
-// detectByBanner reads the web server's Server header, or failing that its login page. Call it
-// only once the web server's certificate is trusted: ep's client enforces the policy.
+// detectByBanner reads the web server's Server header and its login page. Call it only once the web server's certificate is trusted: ep's client enforces the policy.
 func detectByBanner(ctx context.Context, ep *bmc.Endpoint) bmc.TargetType {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.BaseURL()+"/", nil)
 	if err != nil {
@@ -152,14 +170,23 @@ func detectByBanner(ctx context.Context, ep *bmc.Endpoint) bmc.TargetType {
 	}
 	defer resp.Body.Close()
 	server := strings.ToLower(resp.Header.Get("Server"))
-	switch {
-	case strings.Contains(server, "appweb"):
+	if strings.Contains(server, "appweb") {
 		return bmc.TargetDell
-	case strings.Contains(server, "lighttpd"):
+	}
+	// AMI MegaRAC SP's login page is titled "Megarac SP". Look at it before the Server header: some
+	// boards send none, but others run lighttpd, as ATEN's firmware does.
+	if strings.Contains(strings.ToLower(readPage(resp)), "<title>megarac") || megaracSessionAPI(ctx, ep) {
+		return bmc.TargetMegaRAC
+	}
+	if strings.Contains(server, "lighttpd") {
 		return bmc.TargetSupermicro
 	}
-	// AMI MegaRAC SP sends no Server header; its login page is titled "Megarac SP". It sends the
-	// page gzip-encoded even though the client does not ask for compression.
+	return ""
+}
+
+// readPage returns the start of a page, unpacked: MegaRAC sends it gzip-encoded even though the
+// client does not ask for compression.
+func readPage(resp *http.Response) string {
 	var body io.Reader = resp.Body
 	if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
 		gz, err := gzip.NewReader(io.LimitReader(resp.Body, maxBannerBody))
@@ -170,10 +197,24 @@ func detectByBanner(ctx context.Context, ep *bmc.Endpoint) bmc.TargetType {
 		body = gz
 	}
 	page, _ := io.ReadAll(io.LimitReader(body, maxBannerBody))
-	if strings.Contains(strings.ToLower(string(page)), "<title>megarac") {
-		return bmc.TargetMegaRAC
+	return string(page)
+}
+
+// megaracSessionAPI reports whether the web server answers MegaRAC's session check, for firmware
+// whose vendor has replaced the login page. It needs no login.
+func megaracSessionAPI(ctx context.Context, ep *bmc.Endpoint) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.BaseURL()+"/rpc/WEBSES/validate.asp", nil)
+	if err != nil {
+		return false
 	}
-	return ""
+	resp, err := ep.HTTPClient(probeHTTPTimeout).Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	page := readPage(resp)
+	return resp.StatusCode == http.StatusOK && strings.Contains(page, "WEBVAR_JSONVAR_WEB_SESSION_VALIDATE") &&
+		strings.Contains(page, "HAPI_STATUS")
 }
 
 // tlsChannel describes a channel carried by an accepted TLS connection.

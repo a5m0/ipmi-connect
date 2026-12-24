@@ -293,6 +293,32 @@ func (e *Endpoint) PlainKVMAllowed() bool {
 	return d.InsecureChannels && !d.KVMTLS
 }
 
+// UnconfirmedChannels is returned by a vendor's Connect when, once logged in, it learned of
+// channels the user has not been asked about: a KVM port whose certificate is not accepted, or
+// channels without encryption. Nothing has been sent on them.
+type UnconfirmedChannels struct {
+	TLS      []trust.ProbeResult
+	Insecure []string // descriptions, for the user
+	PlainKVM bool     // the KVM itself is among Insecure
+}
+
+func (u *UnconfirmedChannels) Error() string {
+	var parts []string
+	for _, r := range u.TLS {
+		parts = append(parts, fmt.Sprintf("the certificate on %s (SHA-256 %s) is not confirmed", r.Endpoint, r.Cert.Fingerprint))
+	}
+	return strings.Join(append(parts, u.Insecure...), "; ")
+}
+
+// Unconfirmed returns an *UnconfirmedChannels if the policy does not accept what a probe of a TLS
+// channel found, or nil.
+func (e *Endpoint) Unconfirmed(r trust.ProbeResult) error {
+	if e.Policy.CheckCertificate(e.Host, r) == nil && (!r.Legacy || e.Policy.Legacy()) {
+		return nil
+	}
+	return &UnconfirmedChannels{TLS: []trust.ProbeResult{r}}
+}
+
 // RememberKVMTLS records that the device's KVM has been carried by TLS, after which
 // PlainKVMAllowed refuses a plain one until the user consents afresh.
 func (e *Endpoint) RememberKVMTLS() error {

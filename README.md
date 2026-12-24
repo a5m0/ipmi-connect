@@ -66,8 +66,9 @@ and booting from a virtual CD on a PowerEdge R230 (iDRAC8 firmware 2.86). It has
 hardware here, where detection, certificate checks and session handling differ from upstream's.
 Other 13th-generation servers with iDRAC8 (such as the R330, R430, R530, R630, R730, R830, R930,
 T130 to T630) and 12th-generation ones with iDRAC7 (R320, R420, R520, R620, R720, R820, T320, T420,
-T620) use the same protocols and probably work. The virtual console needs an iDRAC Enterprise
-licence, and virtual media needs its attach mode set to Attached or Auto-attach. See
+T620) use the same protocols and probably work. The iDRAC itself only serves its virtual console with
+an Enterprise licence (or, for one user, Express for Blades); ipmi-connect needs no licence of its
+own. Virtual media needs its attach mode set to Attached or Auto-attach. See
 [docs/protocols.md](docs/protocols.md), section 1.13.
 
 **Supermicro boards with an ASPEED BMC (experimental).** Boards of the X9, X10 and A1 era run the
@@ -77,9 +78,14 @@ implemented from upstream's notes on an A1SRi-2558F and have not been tested on 
 
 **ASUS ASMB8-iKVM (experimental).** This module runs AMI MegaRAC SP on an ASPEED AST2400, with
 the KVM tunnelled through the web server's TLS port (`--type megarac`, or auto detection). Login,
-power status, live video, keyboard and type text are verified on one board; mouse and power
-commands are implemented but not yet tested on hardware, and virtual media is not implemented
-yet. See [docs/asus-asmb8-ikvm.md](docs/asus-asmb8-ikvm.md).
+power status, live video, keyboard, type text and virtual media are verified on one board; mouse and
+power commands are implemented but not yet tested on hardware. See
+[docs/asus-asmb8-ikvm.md](docs/asus-asmb8-ikvm.md).
+
+**AMI MegaRAC boards with dedicated ports (experimental).** Boards such as the Lenovo ThinkServer
+RD450X use separate KVM and virtual media ports, and can serve several drives at once. The protocol
+comes from upstream, which tested it on an RD450X; it has not been tested on hardware here. See
+[docs/megarac-dedicated-ports.md](docs/megarac-dedicated-ports.md).
 
 The console also has a **type text** panel (paste or write text, and it is typed on the host as
 keystrokes, optionally followed by Enter; Ctrl/Cmd+Shift+V on the console types the clipboard
@@ -229,7 +235,9 @@ ipmi-connect does makes an unencrypted channel safe on a shared network. Details
 The BMCs use self-signed certificates. ipmi-connect accepts a certificate only if it is signed by
 a trusted authority for the BMC's name, or its SHA-256 fingerprint is **pinned** for that BMC. On
 first contact it shows the fingerprint and asks; nothing is sent to the BMC (no password, no
-token) until every certificate the session will use is trusted. If a pinned certificate
+token) until the web server's certificate, and that of any KVM port known by then, is trusted. Some
+BMCs only name their KVM port after login: if it has a certificate of its own, or no encryption, you
+are asked then, and no token or keystroke is sent on that port before you agree. If a pinned certificate
 changes, the connection is refused with a warning; replace the pin only if you know why it
 changed (for example a firmware update).
 
@@ -375,7 +383,7 @@ internal/
   bmc/                 Shared types, the BMC endpoint (scoped dialler and HTTP client), password prompt
   dell/                Avocent client: web session, APCP channels, heartbeat, video, input, power
   supermicro/          ATEN client: CGI session, RFB handshake and input, power
-  megarac/             AMI MegaRAC client: RPC session, single-port KVM tunnel, IVTP, input, power
+  megarac/             AMI MegaRAC client: RPC session, KVM tunnel or dedicated ports, IVTP, input, power, virtual media
   web/                 Local HTTP/WebSocket server, key macros, frame broadcast
     static/            Embedded browser UI
   aspeed/              ASPEED video decoder (Go port of Aspeed's MPL-2.0 reference)

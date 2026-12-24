@@ -84,6 +84,18 @@ Use a test server whose host OS you can lose, on a management network.
       drive keeps serving (`op=00` lines go on), and the new KVM session gets `MEDIA_STATE 1`. Eject and re-attach an image afterwards. Repeat with the drive
       ejected. Seen on the test board: the BMC keeps the media tunnel in both cases.
 
+- [ ] The picture looks as it did before chroma table mapping was added, in a text mode (720x400) and
+      a graphical one.
+
+## MegaRAC with dedicated ports (e.g. Lenovo RD450X)
+
+- [ ] Auto detection says MegaRAC, with KVM encryption on and off.
+- [ ] Video, keyboard, mouse and power work for ten minutes; the picture has true black and white.
+- [ ] A width that is not a multiple of 16 (1400x1050 or 1366x768) shows no skew.
+- [ ] CD, removable and floppy images attached together, read back with matching checksums; ejecting
+      one leaves the others, and it can be attached again at once.
+- [ ] Encryption turned off on the BMC afterwards: connecting again warns before using the KVM.
+
 ## Desktop and lifecycle
 
 - [ ] Desktop launcher starts the app and opens the browser (GNOME and KDE, X11 and Wayland).

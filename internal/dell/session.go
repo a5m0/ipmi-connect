@@ -286,7 +286,13 @@ func (c *Client) RefreshKVMTokens() error {
 	if err := c.Login(); err != nil {
 		return fmt.Errorf("re-login: %w", err)
 	}
-	return c.FetchKVMParameters()
+	err = c.FetchKVMParameters()
+	if errors.Is(err, errSessionExpired) && c.IsIDRAC() {
+		// The session is fresh, so it has not expired: the iDRAC will not open its console.
+		return errors.New("the iDRAC accepted the login but issued no virtual console credentials; check that the " +
+			"virtual console is enabled, that this user may use it, and that the iDRAC's licence includes it")
+	}
+	return err
 }
 
 // KeepAlive sends a heartbeat to prevent the BMC WebGUI session from expiring.

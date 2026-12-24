@@ -57,7 +57,9 @@ func closedPort(t *testing.T) int {
 func detectVendors(dellPort, atenPort int) map[bmc.TargetType]*Vendor {
 	d, s := dellVendor(), supermicroVendor()
 	d.DetectPort, s.DetectPort = dellPort, atenPort
-	return map[bmc.TargetType]*Vendor{bmc.TargetDell: d, bmc.TargetSupermicro: s, bmc.TargetMegaRAC: megaracVendor()}
+	a := megaracVendor()
+	a.DetectPort = 0 // the real one is a fixed port, which a test cannot own
+	return map[bmc.TargetType]*Vendor{bmc.TargetDell: d, bmc.TargetSupermicro: s, bmc.TargetMegaRAC: a}
 }
 
 // iDRAC7/8 and ATEN share port 5900. Before the web server is trusted, only what the port itself
@@ -72,12 +74,14 @@ func TestDetectByPortTellsATENFromIDRAC(t *testing.T) {
 	rfb, rfbGot := kvmPort(t, "RFB 003.008\n")
 	silent, silentGot := kvmPort(t, "")
 	c6220, _ := kvmPort(t, "")
+	ivtp, _ := kvmPort(t, "\x17\x00\x00\x00\x00\x00\x00\x00")
 	for _, c := range []struct {
 		name       string
 		dell, aten int
 		want       bmc.TargetType
 	}{
 		{"C6220", c6220, closedPort(t), bmc.TargetDell},
+		{"MegaRAC without KVM encryption on Dell's port", ivtp, closedPort(t), bmc.TargetMegaRAC},
 		{"ATEN speaks first", closedPort(t), rfb, bmc.TargetSupermicro},
 		{"an iDRAC waits", closedPort(t), silent, ""},
 		{"nothing open", closedPort(t), closedPort(t), ""},
@@ -128,6 +132,17 @@ func TestDetectByWeb(t *testing.T) {
 				t.Errorf("detectByWeb = %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestDetectByWebFallsBackToTheMegaRACPort(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(http.NotFound))
+	defer srv.Close()
+	open, _ := kvmPort(t, "")
+	vendors := detectVendors(closedPort(t), closedPort(t))
+	vendors[bmc.TargetMegaRAC].DetectPort = open
+	if got := detectByWeb(context.Background(), bannerEndpoint(t, srv), vendors); got != bmc.TargetMegaRAC {
+		t.Errorf("detectByWeb = %q, want megarac", got)
 	}
 }
 

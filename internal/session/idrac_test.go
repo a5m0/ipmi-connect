@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -44,9 +45,9 @@ func dvcRedFrame() []byte {
 }
 
 // fakeIDRAC simulates an iDRAC8: the web server, and a KVM port that takes the APCP greeting and
-// then speaks TLS with the same certificate. video receives the IDs the client sends on the video
+// then speaks TLS with kvmCert, or the web server's certificate if that is nil. video receives the IDs the client sends on the video
 // channel, and control those on the control channel.
-func fakeIDRAC(t *testing.T) (web *httptest.Server, video, control chan uint16) {
+func fakeIDRAC(t *testing.T, kvmCert *tls.Certificate) (web *httptest.Server, video, control chan uint16) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -75,6 +76,9 @@ func fakeIDRAC(t *testing.T) (web *httptest.Server, video, control chan uint16) 
 
 	video, control = make(chan uint16, 64), make(chan uint16, 64)
 	cert := web.TLS.Certificates[0]
+	if kvmCert != nil {
+		cert = *kvmCert
+	}
 	serve := func(raw net.Conn) {
 		defer raw.Close()
 		if _, err := io.ReadFull(raw, make([]byte, 53)); err != nil {
@@ -159,7 +163,7 @@ func waitForID(t *testing.T, ids chan uint16, want uint16, what string) {
 
 // From an address with type "auto" to a decoded picture on a simulated iDRAC8.
 func TestConnectToAnIDRAC(t *testing.T) {
-	web, video, control := fakeIDRAC(t)
+	web, video, control := fakeIDRAC(t, nil)
 	store := trust.NewMemoryStore()
 	if err := store.Trust("127.0.0.1", trust.Fingerprint(web.Certificate()), false); err != nil {
 		t.Fatal(err)
@@ -200,4 +204,45 @@ func TestConnectToAnIDRAC(t *testing.T) {
 	}
 	waitForID(t, video, 0, "a video acknowledgement, without which an iDRAC8 drops the video")
 	waitForID(t, control, 0x0403, "the DVC colour mode confirmation")
+}
+
+// A KVM port only the JNLP names, with its own certificate: the user is asked after the login, and
+// confirming connects.
+func TestIDRACWithACustomKVMPortCertificate(t *testing.T) {
+	cert := rsaCert(t)
+	web, _, _ := fakeIDRAC(t, &cert)
+	store := trust.NewMemoryStore()
+	if err := store.Trust("127.0.0.1", trust.Fingerprint(web.Certificate()), false); err != nil {
+		t.Fatal(err)
+	}
+	vendors := detectVendors(closedPort(t), closedPort(t))
+	vendors[bmc.TargetDell].Probe = func(context.Context, *bmc.Endpoint) ([]trust.ProbeResult, []string, error) {
+		return nil, nil, nil // the default ports are closed
+	}
+	m := NewManager(Options{Trust: store, Display: &fakeDisplay{}, Vendors: vendors})
+	confirmKVMCertificate(t, m, store, req(web.Listener.Addr().String()))
+}
+
+// confirmKVMCertificate checks that r is refused only for the KVM port's new certificate, and
+// connects once that is confirmed.
+func confirmKVMCertificate(t *testing.T, m *Manager, store *trust.Store, r Request) {
+	t.Helper()
+	_, err := m.Connect(context.Background(), r)
+	var need *ConsentRequired
+	if !errors.As(err, &need) || len(need.Certificates) != 1 || need.Certificates[0].Endpoint != "kvm" ||
+		need.Certificates[0].Status != "unknown" || len(need.InsecureChannels) != 0 {
+		t.Fatalf("Connect = %v, want one decision, on the KVM's new certificate", err)
+	}
+	r.TrustFingerprints = []string{need.Certificates[0].Cert.Fingerprint}
+	st, err := m.Connect(context.Background(), r)
+	if err != nil {
+		t.Fatalf("Connect after confirming: %v", err)
+	}
+	defer m.Disconnect()
+	if st.Phase != PhaseConnected {
+		t.Errorf("status %+v", st)
+	}
+	if dev, _ := store.Get("127.0.0.1"); len(dev.Fingerprints) != 2 {
+		t.Errorf("pins %v, want the web server's and the KVM's", dev.Fingerprints)
+	}
 }

@@ -185,3 +185,31 @@ func TestLoginThenFetchKVMParameters(t *testing.T) {
 		})
 	}
 }
+
+// An iDRAC that takes the login but hands out no console credentials has not lost its session.
+func TestRefreshKVMTokensExplainsARefusedConsole(t *testing.T) {
+	f := &fakeAppWeb{loginOK: true, idrac8: true}
+	f.sessionValid.Store(true)
+	c := newFakeAppWebClient(t, f)
+	c.ST1Token = "stale" // the reply is then a JNLP without credentials
+	c.HTTPClient.Transport = refuseConsole{c.HTTPClient.Transport}
+	err := c.RefreshKVMTokens()
+	if err == nil || !strings.Contains(err.Error(), "licence") || strings.Contains(err.Error(), "expired") {
+		t.Errorf("err = %v, want a hint about the virtual console and its licence", err)
+	}
+	if got := f.logins.Load(); got != 1 {
+		t.Errorf("logins = %d, want one retry", got)
+	}
+}
+
+// refuseConsole breaks the token in viewer.jnlp's path, so the fake never issues credentials.
+type refuseConsole struct{ http.RoundTripper }
+
+func (r refuseConsole) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.HasPrefix(req.URL.Path, "/viewer.jnlp(") {
+		req = req.Clone(req.Context())
+		req.URL.Path = "/viewer.jnlp(refused)"
+		req.URL.RawPath = ""
+	}
+	return r.RoundTripper.RoundTrip(req)
+}

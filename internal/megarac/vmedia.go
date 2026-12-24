@@ -40,6 +40,9 @@ var mediaServices = map[vmedia.Target]string{
 // A tunnel is dialled when its drive type is first mapped and kept until the pool closes or the
 // tunnel dies: the BMC keeps a drive type busy for minutes after its tunnel closes, so an eject
 // only parks the tunnel, which then reports an empty drive, and the next image reuses it.
+//
+// BMCs with dedicated ports have none of those limits: each drive type has a connection of its
+// own, open only while an image is in the drive, and one failing does not affect the others.
 type mediaPool struct {
 	dial  mediaDialer
 	state func(on bool) // tells the KVM session media redirection started or stopped; may be nil
@@ -47,6 +50,7 @@ type mediaPool struct {
 	now func() time.Time
 
 	mu        sync.Mutex
+	dedicated bool
 	tunnels   map[vmedia.Target]*mediaTunnel
 	dialing   map[vmedia.Target]bool
 	stateOn   bool
@@ -61,9 +65,10 @@ const mediaSettle = 2 * time.Minute
 
 // mediaTunnel is one drive type's tunnel and the image currently in it, if any.
 type mediaTunnel struct {
-	target vmedia.Target
-	conn   net.Conn
-	closed chan struct{} // closed when serve returns
+	target    vmedia.Target
+	dedicated bool
+	conn      net.Conn
+	closed    chan struct{} // closed when serve returns
 
 	mu      sync.Mutex // held while a request runs, so an eject waits for it
 	slot    *mediaSlot // nil while the drive is empty
@@ -75,6 +80,7 @@ type mediaTunnel struct {
 type mediaSlot struct {
 	view   *mediaSession
 	disk   uint16
+	gone   bool // its connection failed (dedicated ports); guarded by view.mu
 	drive  *vmedia.Drive
 	target atenvm.SCSITarget
 }
@@ -83,9 +89,17 @@ func newMediaPool(dial mediaDialer, state func(on bool)) *mediaPool {
 	return &mediaPool{dial: dial, state: state, now: time.Now, tunnels: map[vmedia.Target]*mediaTunnel{}, dialing: map[vmedia.Target]bool{}}
 }
 
+// setDedicated says how the BMC of the current KVM session serves its drives.
+func (p *mediaPool) setDedicated(on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.dedicated = on
+}
+
 // view returns a new virtual media session on the pool's tunnels.
 func (p *mediaPool) view() *mediaSession {
-	return &mediaSession{pool: p, slots: map[uint16]*mediaSlot{}, tunnels: map[uint16]*mediaTunnel{}, done: make(chan struct{})}
+	return &mediaSession{pool: p, slots: map[uint16]*mediaSlot{}, tunnels: map[uint16]*mediaTunnel{},
+		lost: make(chan vmedia.LostDrive), done: make(chan struct{})}
 }
 
 // attach puts slot into the tunnel for target, dialling one if there is none.
@@ -112,6 +126,11 @@ func (p *mediaPool) attach(ctx context.Context, target vmedia.Target, slot *medi
 		}
 		t.slot, t.changed = slot, true
 		return t, nil
+	}
+	if p.dedicated {
+		p.dialing[target] = true
+		p.mu.Unlock()
+		return p.connect(ctx, target, service, slot, true)
 	}
 	// The ASMB8 serves one media tunnel at a time: it leaves a second drive type's auth
 	// unanswered, and the failed attempt keeps that type busy for minutes. So another type's
@@ -156,8 +175,12 @@ func (p *mediaPool) attach(ctx context.Context, target vmedia.Target, slot *medi
 		return nil, fmt.Errorf("the BMC frees its virtual drive about two minutes after a drive closes; try again in %v", wait.Round(time.Second))
 	}
 	p.mu.Unlock()
+	return p.connect(ctx, target, service, slot, false)
+}
 
-	t, r, err := p.open(ctx, target, service)
+// connect opens target's tunnel with slot in it. The caller has set p.dialing[target].
+func (p *mediaPool) connect(ctx context.Context, target vmedia.Target, service string, slot *mediaSlot, dedicated bool) (*mediaTunnel, error) {
+	t, r, err := p.open(ctx, target, service, dedicated)
 	p.mu.Lock()
 	delete(p.dialing, target)
 	if err == nil && p.closed {
@@ -211,7 +234,7 @@ func (p *mediaPool) stateOffLocked() bool {
 }
 
 // open dials and authenticates a tunnel for target.
-func (p *mediaPool) open(ctx context.Context, target vmedia.Target, service string) (*mediaTunnel, *bufio.Reader, error) {
+func (p *mediaPool) open(ctx context.Context, target vmedia.Target, service string, dedicated bool) (*mediaTunnel, *bufio.Reader, error) {
 	conn, token, err := p.dial(ctx, service)
 	if err != nil {
 		return nil, nil, fmt.Errorf("MegaRAC %s tunnel: %w", target, err)
@@ -220,21 +243,31 @@ func (p *mediaPool) open(ctx context.Context, target vmedia.Target, service stri
 	if target == vmedia.TargetRemovable {
 		clientData = mediaImageType
 	}
+	busy := mediaBusyHint
+	if dedicated {
+		busy = "another client may be using it"
+	}
 	r := bufio.NewReaderSize(conn, 64<<10)
-	if err := authenticate(ctx, conn, r, token, clientData); err != nil {
+	if err := authenticate(ctx, conn, r, token, clientData, busy); err != nil {
 		_ = conn.Close()
 		return nil, nil, fmt.Errorf("MegaRAC %s drive: %w", target, mediaAuthError{err})
 	}
 	log.Printf("[MegaRAC] %s tunnel opened", target)
-	return &mediaTunnel{target: target, conn: conn, closed: make(chan struct{})}, r, nil
+	return &mediaTunnel{target: target, dedicated: dedicated, conn: conn, closed: make(chan struct{})}, r, nil
 }
 
-// eject empties t if slot is still in it. It returns once no request is using the image.
+// eject empties t if slot is still in it, and closes a dedicated connection. It returns once no
+// request is using the image.
 func (p *mediaPool) eject(t *mediaTunnel, slot *mediaSlot) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.slot == slot {
 		t.slot, t.changed = nil, false
+		t.retired = t.dedicated
+	}
+	t.mu.Unlock()
+	if t.dedicated {
+		_ = t.conn.Close()
+		<-t.closed
 	}
 }
 
@@ -262,7 +295,9 @@ func (p *mediaPool) died(t *mediaTunnel, err error) {
 	if closing {
 		err = nil
 	}
-	if slot != nil {
+	if slot != nil && t.dedicated {
+		slot.view.drop(slot, err)
+	} else if slot != nil {
 		slot.view.end(err)
 	} else if err != nil {
 		log.Printf("[MegaRAC] Empty %s drive dropped: %v", t.target, err)
@@ -295,8 +330,9 @@ func (p *mediaPool) Close() {
 	}
 }
 
-// authenticate sends the session token and checks the BMC's 0xF1 answer.
-func authenticate(ctx context.Context, conn net.Conn, r *bufio.Reader, token string, clientData byte) error {
+// authenticate sends the session token and checks the BMC's 0xF1 answer. busy hints at why a drive
+// may be refused.
+func authenticate(ctx context.Context, conn net.Conn, r *bufio.Reader, token string, clientData byte, busy string) error {
 	deadline := time.Now().Add(mediaAuthTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
@@ -315,7 +351,7 @@ func authenticate(ctx context.Context, conn net.Conn, r *bufio.Reader, token str
 	}
 	rep, err := readIUSB(r)
 	if err != nil {
-		return fmt.Errorf("the BMC did not accept the drive (%w); %s", err, mediaBusyHint)
+		return fmt.Errorf("the BMC did not accept the drive (%w); %s", err, busy)
 	}
 	if len(rep) <= mediaAuthStatAt || rep[scsiCDBAt] != opMediaAuthReply {
 		return fmt.Errorf("unexpected first packet from the BMC (%d bytes)", len(rep))
@@ -326,7 +362,7 @@ func authenticate(ctx context.Context, conn net.Conn, r *bufio.Reader, token str
 	case 5:
 		return errors.New("the user has no virtual media privilege")
 	case 8:
-		return errors.New("the BMC has no free session for this drive: " + mediaBusyHint)
+		return errors.New("the BMC has no free session for this drive: " + busy)
 	default:
 		other := ""
 		if len(rep) > mediaAuthStatAt+1 {
@@ -359,6 +395,10 @@ func (p *mediaPool) serve(t *mediaTunnel, r *bufio.Reader) {
 		case opMediaKill:
 			rep, kill = scsiReply(req, 1, 0x05, 0x20, 0, nil), true
 		case opMediaSetHDType:
+			if t.dedicated {
+				rep = scsiReply(req, 0, 0, 0, 0, nil)
+				break
+			}
 			// JViewer appends its drive type to an empty reply, leaving the data length 0.
 			rep = scsiReply(req, 1, 0x05, 0x20, 0, nil)
 			rep = append(rep, mediaImageType)
@@ -368,13 +408,22 @@ func (p *mediaPool) serve(t *mediaTunnel, r *bufio.Reader) {
 			if req[scsiCDBAt] >= opMediaPrivate {
 				// Other private opcodes, such as the 0xF3 the BMC sends the CD drive every minute:
 				// JViewer answers them as an invalid command, whatever is in the drive.
-				rep = scsiReply(req, 1, 0x05, 0x20, 0, nil)
+				// The RD450X was seen working with a plain acknowledgement instead.
+				if t.dedicated {
+					rep = scsiReply(req, 0, 0, 0, 0, nil)
+				} else {
+					rep = scsiReply(req, 1, 0x05, 0x20, 0, nil)
+				}
 				break
 			}
 			rep = t.execute(req)
 		}
 		if debuglog.On(debuglog.MegaRACMedia) {
 			debuglog.Printf(debuglog.MegaRACMedia, "%s", describeMediaRequest(t.target, req, rep))
+		}
+		if t.dedicated {
+			// This firmware also takes the length of the data from the start of the body.
+			copy(rep[iusbHeaderLen:iusbHeaderLen+4], rep[scsiDataLenAt:scsiDataLenAt+4])
 		}
 		_ = t.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 		if _, err := t.conn.Write(rep); err != nil {
@@ -481,8 +530,11 @@ type mediaSession struct {
 	ended   bool
 	err     error
 	event   string
+	lost    chan vmedia.LostDrive
 	done    chan struct{}
 }
+
+var _ vmedia.DriveLossReporter = (*mediaSession)(nil)
 
 // Map attaches the image to its drive type's tunnel, opening the tunnel if needed.
 func (s *mediaSession) Map(ctx context.Context, image vmedia.Image, o vmedia.MapOptions) (uint16, error) {
@@ -515,6 +567,10 @@ func (s *mediaSession) Map(ctx context.Context, image vmedia.Image, o vmedia.Map
 		s.pool.eject(t, slot)
 		return 0, fmt.Errorf("the %s drive could not be mapped: the session ended", o.Target)
 	}
+	if slot.gone {
+		s.mu.Unlock()
+		return 0, fmt.Errorf("the BMC closed the %s drive as soon as it was attached", o.Target)
+	}
 	s.slots[slot.disk], s.tunnels[slot.disk] = slot, t
 	s.mu.Unlock()
 	log.Printf("[MegaRAC] %s drive attached (%d blocks of %d bytes)", o.Target, drive.Blocks, drive.BlockSize)
@@ -541,7 +597,37 @@ func (s *mediaSession) end(err error) {
 	close(s.done)
 }
 
-// Unmap takes the image out of its drive; the tunnel stays open with the drive empty.
+// drop removes one drive whose dedicated connection has closed; the others go on.
+func (s *mediaSession) drop(slot *mediaSlot, err error) {
+	s.mu.Lock()
+	slot.gone = true
+	mapped := s.slots[slot.disk] == slot
+	delete(s.slots, slot.disk)
+	delete(s.tunnels, slot.disk)
+	if err != nil {
+		s.event = err.Error()
+	}
+	s.mu.Unlock()
+	if mapped && err != nil {
+		select {
+		case s.lost <- vmedia.LostDrive{Disk: slot.disk, Err: err}:
+		case <-s.done:
+		}
+	}
+}
+
+// Lost implements vmedia.DriveLossReporter.
+func (s *mediaSession) Lost() <-chan vmedia.LostDrive { return s.lost }
+
+// Attached implements vmedia.DriveLossReporter.
+func (s *mediaSession) Attached(disk uint16) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.slots[disk] != nil
+}
+
+// Unmap takes the image out of its drive; a tunnel through the web port stays open with the drive
+// empty.
 func (s *mediaSession) Unmap(disk uint16) error {
 	s.mu.Lock()
 	slot, t := s.slots[disk], s.tunnels[disk]
@@ -553,7 +639,11 @@ func (s *mediaSession) Unmap(disk uint16) error {
 	delete(s.tunnels, disk)
 	s.mu.Unlock()
 	s.pool.eject(t, slot)
-	log.Printf("[MegaRAC] %s drive ejected (the drive stays connected, empty)", slot.drive.Target)
+	if t.dedicated {
+		log.Printf("[MegaRAC] %s drive ejected", slot.drive.Target)
+	} else {
+		log.Printf("[MegaRAC] %s drive ejected (the drive stays connected, empty)", slot.drive.Target)
+	}
 	return nil
 }
 

@@ -64,5 +64,20 @@ type Session interface {
 	LastEvent() string
 }
 
+// LostDrive is a drive that failed while the session goes on.
+type LostDrive struct {
+	Disk uint16
+	Err  error
+}
+
+// DriveLossReporter is implemented by sessions whose drives have separate connections, so that one
+// can fail on its own.
+type DriveLossReporter interface {
+	// Lost delivers each drive that fails. The Manager reads it until Done is closed.
+	Lost() <-chan LostDrive
+	// Attached reports whether disk is still there, for a drive lost before Map's caller noted it.
+	Attached(disk uint16) bool
+}
+
 // Opener connects and logs in a new virtual media session.
 type Opener func(ctx context.Context) (Session, error)
