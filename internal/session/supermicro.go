@@ -66,9 +66,9 @@ func connectSupermicro(ctx context.Context, ep *bmc.Endpoint, user, password str
 	if err := client.Login(); err != nil {
 		return nil, err
 	}
-	if ctx.Err() != nil {
+	if err := client.Prepare(ctx); err != nil {
 		client.Logout()
-		return nil, ctx.Err()
+		return nil, err
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup

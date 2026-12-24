@@ -58,7 +58,9 @@ type Client struct {
 	session *Session
 	running bool
 	kvm     KVMSecurity
-	stopped chan struct{} // closed when Run returns
+	// prepared is the ticket Prepare fetched, for the first KVM connection.
+	prepared *Ticket
+	stopped  chan struct{} // closed when Run returns
 
 	// Manager provides virtual media (bmc.VirtualMedia) over ATEN Virtual Storage sessions.
 	*vmedia.Manager
@@ -162,18 +164,9 @@ func (c *Client) serveOnce(ctx context.Context, sink Sink, reclaim bool) (hadCon
 	if !c.ep.InsecureChannelsAllowed() {
 		return false, ErrInsecureChannels
 	}
-	ticket, err := c.web.FetchTicket(c.host)
+	ticket, err := c.nextTicket(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return false, ctx.Err() // shutting down: never open a new web session
-		}
-		// The web session may have expired: log in again once.
-		if lerr := c.web.Login(); lerr != nil {
-			return false, fmt.Errorf("re-login: %w", lerr)
-		}
-		if ticket, err = c.web.FetchTicket(c.host); err != nil {
-			return false, err
-		}
+		return false, err
 	}
 	if !ticket.TLS && !c.ep.PlainKVMAllowed() {
 		return false, ErrKVMTLSLost // the consent itself was checked above
@@ -227,6 +220,29 @@ func (c *Client) serveOnce(ctx context.Context, sink Sink, reclaim bool) (hadCon
 		hadControl = !s.viewOnly.Load()
 	}()
 	return false, s.Run(ctx, sink)
+}
+
+// nextTicket returns the ticket Prepare left, or a new one.
+func (c *Client) nextTicket(ctx context.Context) (Ticket, error) {
+	c.mu.Lock()
+	prepared := c.prepared
+	c.prepared = nil
+	c.mu.Unlock()
+	if prepared != nil {
+		return *prepared, nil
+	}
+	ticket, err := c.web.FetchTicket(c.host)
+	if err == nil {
+		return ticket, nil
+	}
+	if ctx.Err() != nil {
+		return Ticket{}, ctx.Err() // shutting down: never open a new web session
+	}
+	// The web session may have expired: log in again once.
+	if err := c.web.Login(); err != nil {
+		return Ticket{}, fmt.Errorf("re-login: %w", err)
+	}
+	return c.web.FetchTicket(c.host)
 }
 
 // Logout ends the web session once the KVM socket has closed (a web logout would kick it).
