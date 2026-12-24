@@ -188,10 +188,16 @@ func TestSessionHandshakeVideoInputPower(t *testing.T) {
 	go func() { _ = s.RequestFrameRefresh() }()
 	bmcSide.expect(typeFullScreen)
 
-	go func() { _ = s.PowerControl(bmc.PowerSoftOff) }()
+	power := make(chan error, 1)
+	go func() { power <- s.PowerControl(bmc.PowerSoftOff) }()
 	if m := bmcSide.expect(typePowerControl); m.Status != 5 {
 		t.Errorf("power code %d, want 5 (soft off)", m.Status)
 	}
+	bmcSide.send(bmcSide.msg(typePowerResponse, 0xAB00, nil)) // only the low byte is the result
+	if err := <-power; err != nil {
+		t.Errorf("accepted power command: %v", err)
+	}
+	bmcSide.expect(typePowerStatus)
 	if err := s.PowerControl("power_explode"); err == nil {
 		t.Error("want an error for an unknown power action")
 	}
@@ -205,6 +211,66 @@ func TestSessionHandshakeVideoInputPower(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return after STOP_SESSION")
+	}
+}
+
+func TestSessionPowerRejected(t *testing.T) {
+	bmcSide, conn := newFakeBMC(t)
+	s, done := startSession(t, conn, &recordingSink{})
+	bmcSide.handshake(validationOK)
+	power := func(action bmc.PowerAction) <-chan error {
+		c := make(chan error, 1)
+		go func() { c <- s.PowerControl(action) }()
+		bmcSide.expect(typePowerControl)
+		return c
+	}
+	waitFor(t, "validation", s.validated.Load)
+
+	reset := power(bmc.PowerReset)
+	bmcSide.send(bmcSide.msg(typePowerResponse, 3, nil))
+	if err := <-reset; err == nil || !strings.Contains(err.Error(), "rejected") {
+		t.Errorf("rejected command: %v", err)
+	}
+	bmcSide.expect(typePowerStatus)
+
+	// Results come in the order of the commands.
+	first, second := power(bmc.PowerOn), power(bmc.PowerOff)
+	bmcSide.send(bmcSide.msg(typePowerResponse, 0, nil))
+	bmcSide.expect(typePowerStatus)
+	bmcSide.send(bmcSide.msg(typePowerResponse, 1, nil))
+	bmcSide.expect(typePowerStatus)
+	if err := <-first; err != nil {
+		t.Errorf("first command: %v", err)
+	}
+	if err := <-second; err == nil {
+		t.Error("the second command's rejection was lost")
+	}
+
+	// A command the session ends under is not reported as sent and done.
+	last := power(bmc.PowerCycle)
+	bmcSide.send(bmcSide.msg(typeStopSession, 7, nil))
+	if err := <-last; err == nil || !strings.Contains(err.Error(), "before the BMC answered") {
+		t.Errorf("command cut off by the session's end: %v", err)
+	}
+	<-done
+}
+
+// No answer is not a failure, and a late one is not taken for the next command's.
+func TestSessionPowerWithoutAnAnswer(t *testing.T) {
+	s := newSession(nil, nil, credentials{})
+	s.validated.Store(true)
+	s.powerWait = 10 * time.Millisecond
+	if err := s.PowerControl(bmc.PowerOn); err != nil {
+		t.Errorf("unanswered command: %v", err)
+	}
+	s.powerWait = 5 * time.Second
+	next := make(chan error, 1)
+	go func() { next <- s.PowerControl(bmc.PowerOff) }()
+	waitFor(t, "the second command", func() bool { return len(s.out) == 2 })
+	s.powerAnswered(1) // the first command's, late
+	s.powerAnswered(0)
+	if err := <-next; err != nil {
+		t.Errorf("second command: %v", err)
 	}
 }
 
