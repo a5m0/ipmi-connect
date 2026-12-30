@@ -2,6 +2,8 @@
 # Picks the next version, writes its release notes and publishes it. Used by the release workflow.
 #
 #   release.sh prepare <dir>              write <dir>/version and <dir>/notes.md; publishes nothing
+#   release.sh prepare <dir> --dry-run    the same, but if no release is due use a test version,
+#                                         such as 0.5.1-dry-run, which publish refuses
 #   release.sh publish <dir> <assets>     publish that version with the files in <assets>
 #
 # prepare needs git-cliff (.github/release/requirements.txt). publish needs gh, GH_TOKEN and
@@ -34,7 +36,7 @@ cancelled() {
 }
 
 prepare() {
-  local out=$1 last next hash
+  local out=$1 dry_run=${2:-} last next hash
   last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null) ||
     die "No v* tag found. Tag the last release first; without one the version would start again."
   local cliff=(git-cliff --config "$ROOT/.github/release/cliff.toml" --offline)
@@ -43,6 +45,13 @@ prepare() {
   next=$("${cliff[@]}" --bumped-version)
   # With nothing to release git-cliff repeats the last version and succeeds.
   if [[ "$next" == "$last" || -z "$next" ]]; then
+    if [[ -n "$dry_run" && "$last" =~ ^(v[0-9]+\.[0-9]+\.)([0-9]+)$ ]]; then
+      next="${BASH_REMATCH[1]}$((BASH_REMATCH[2] + 1))-dry-run"
+      mkdir -p "$out"
+      echo "No release is due since $last. This dry run builds the test version ${next#v}, which cannot be published." | tee "$out/notes.md"
+      echo "${next#v}" > "$out/version"
+      return
+    fi
     die "No release is due: no feat, fix, perf, revert or breaking commits since $last."
   fi
   [[ "$next" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "git-cliff gave an unexpected version: $next"
@@ -123,8 +132,9 @@ publish() {
   gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f make_latest=true --jq '"Published " + .html_url'
 }
 
-case "${1:-}:$#" in
-  prepare:2) prepare "$2" ;;
-  publish:3) publish "$2" "$3" ;;
-  *) sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+case "${1:-}:$#:${3:-}" in
+  prepare:2:) prepare "$2" ;;
+  prepare:3:--dry-run) prepare "$2" "$3" ;;
+  publish:3:*) publish "$2" "$3" ;;
+  *) sed -n '2,14s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac

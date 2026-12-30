@@ -48,10 +48,10 @@ new_repo() {
   git tag v0.4.0
 }
 
-# prepare <version or "none">: checks the version; the notes are then in $NOTES.
+# prepare <version or "none"> [--dry-run]: checks the version; the notes are then in $NOTES.
 prepare() {
   NOTES="$TMP/$n/out/notes.md"
-  if scripts/release.sh prepare "$TMP/$n/out" >"$TMP/$n/log" 2>&1; then
+  if scripts/release.sh prepare "$TMP/$n/out" ${2:+"$2"} >"$TMP/$n/log" 2>&1; then
     is version "$(<"$TMP/$n/out/version")" "$1"
   else
     is version none "$1"
@@ -76,6 +76,10 @@ new_repo "fix only"; commit "fix: a"; prepare 0.4.1
 new_repo "perf only"; commit "perf: a"; prepare 0.4.1; has "$NOTES" "### Performance Improvements"
 new_repo "nothing since the tag"; prepare none
 new_repo "nothing to release"; commit "docs: a"; commit "chore: b"; commit "ci: c"; prepare none
+
+new_repo "dry run, nothing to release"; commit "docs: a"; prepare 0.4.1-dry-run --dry-run
+has "$NOTES" "No release is due since v0.4.0"; prepare none
+new_repo "dry run, release due"; commit "feat: a"; prepare 0.5.0 --dry-run; has "$NOTES" "* a (["
 
 new_repo "breaking feature"; commit "feat(api)!: new flags"; prepare 1.0.0
 has "$NOTES" "### ⚠ BREAKING CHANGES"; has "$NOTES" "* **api:** new flags"
@@ -201,6 +205,9 @@ must_fail; has "$TMP/$n/log" "not a release of this commit"; is state "$(state)"
 
 new_build "someone else's draft"; api draft someone
 must_fail; has "$TMP/$n/log" "by someone is in the way"; is state "$(state)" "0 1 0 0"
+
+new_build "a dry run's version"; echo 0.5.0-dry-run > "$TMP/$n/out/version"
+must_fail; has "$TMP/$n/log" "Bad version"; is state "$(state)" "0 0 0 0"
 
 new_build "a changed asset"; echo x >> "$DIST/ipmi-connect_0.5.0.cdx.json"
 must_fail; has "$TMP/$n/log" "do not match"; is state "$(state)" "0 0 0 0"
