@@ -1,0 +1,51 @@
+# git-cliff: the next version and its release notes, from Conventional Commits. Run it through
+# scripts/release.sh, which also leaves out commits reverted before they were released.
+# scripts/release_test.sh covers the rules below.
+
+[changelog]
+body = """
+{%- macro entry(commit) %}
+* {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message }} ([{{ commit.id | truncate(length=7, end="") }}](https://github.com/a5m0/ipmi-connect/commit/{{ commit.id }}))
+{%- endmacro -%}
+## [{{ version | trim_start_matches(pat="v") }}](https://github.com/a5m0/ipmi-connect/compare/{{ previous.version }}...{{ version }}) ({{ timestamp | date(format="%Y-%m-%d") }})
+{% set breaking = commits | filter(attribute="breaking", value=true) -%}
+{% if breaking %}
+### ⚠ BREAKING CHANGES
+{% for commit in breaking %}
+* {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.breaking_description | replace(from="\n", to=" ") }}
+{%- endfor %}
+{% endif -%}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits | sort(attribute="message") %}{% if not commit.scope %}{{ self::entry(commit=commit) }}{% endif %}{% endfor -%}
+{% for commit in commits | sort(attribute="message") | filter(attribute="scope") | sort(attribute="scope") %}{{ self::entry(commit=commit) }}{% endfor %}
+{% endfor -%}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+tag_pattern = "v[0-9].*"
+commit_preprocessors = [
+  # The commits GitHub's Revert button and `git revert` make.
+  { pattern = '^Revert "(.*)"', replace = "revert: $1" },
+  { pattern = '^Reapply "(.*)"', replace = "$1" },
+  { pattern = '\(#([0-9]+)\)', replace = "([#$1](https://github.com/a5m0/ipmi-connect/pull/$1))" },
+]
+# The comments set the order of the sections, and are not shown.
+commit_parsers = [
+  { message = '^feat[(!:]', group = "<!-- 0 -->Features" },
+  { message = '^fix[(!:]', group = "<!-- 1 -->Bug Fixes" },
+  { message = '^perf[(!:]', group = "<!-- 2 -->Performance Improvements" },
+  { message = '^revert[(!:]', group = "<!-- 3 -->Reverts" },
+  # A breaking change releases a new major version whatever its type. (protect_breaking_commits
+  # would also keep the reverted ones that scripts/release.sh skips.)
+  { message = '^[a-z]+(\([^)]*\))?!:', group = "<!-- 4 -->Other Changes" },
+  { footer = '^BREAKING[ -]CHANGE:', group = "<!-- 4 -->Other Changes" },
+  { message = '.*', skip = true },
+]
+
+[bump]
+features_always_bump_minor = true
+breaking_always_bump_major = true

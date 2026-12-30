@@ -36,8 +36,9 @@ updates:
       actions:
         patterns: ["*"]
 
-  # The release tooling (semantic-release), locked in .github/release/package-lock.json.
-  - package-ecosystem: npm
+  # git-cliff for the release workflow, pinned by hash in .github/release/requirements.txt. CI's
+  # "Release script" job tests a new version.
+  - package-ecosystem: pip
     directory: /.github/release
     schedule:
       interval: weekly
@@ -48,6 +49,3 @@ updates:
     commit-message:
       prefix: ci
     labels: [dependencies, release-tooling]
-    groups:
-      semantic-release:
-        patterns: ["*"]
