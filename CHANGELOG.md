@@ -1,3 +1,20 @@
+## [0.5.0](https://github.com/a5m0/ipmi-connect/compare/v0.4.0...v0.5.0) (2026-12-30)
+
+### Features
+
+* **dell:** support iDRAC7 and iDRAC8 ([8e07a1f](https://github.com/a5m0/ipmi-connect/commit/8e07a1f8da68012427a2812c7bc2a9dc71ff400d))
+* **megarac:** report power commands the BMC rejects ([86885f1](https://github.com/a5m0/ipmi-connect/commit/86885f112fc34dcc698df8f9a512e222f60af3a0))
+* **megarac:** support boards with dedicated KVM and media ports ([24d7ccc](https://github.com/a5m0/ipmi-connect/commit/24d7ccc1b4796db9f6187b3769fa1a58eda4b15a))
+* **supermicro:** ask about a custom KVM SSL port's certificate ([5c875b0](https://github.com/a5m0/ipmi-connect/commit/5c875b013bb7f34e683ab535248e10c4fe1af8eb))
+* **supermicro:** support "KVM SSL", the KVM inside TLS ([7792ae5](https://github.com/a5m0/ipmi-connect/commit/7792ae5c1515797956cfeb29f90c7a7540e879ba))
+* **windows:** release builds, tested in CI ([cfcb2fd](https://github.com/a5m0/ipmi-connect/commit/cfcb2fdd5172b834d888b7fc786bc1d01817664b))
+
+### Bug Fixes
+
+* **deps:** build with Go 1.27.5 ([472ef5e](https://github.com/a5m0/ipmi-connect/commit/472ef5efd67f7f42c8679aa807d91bdf5267e4f7))
+* **session:** show a ping too short for the clock to measure ([240861e](https://github.com/a5m0/ipmi-connect/commit/240861e4bb8518b1b3fc3035d5ee7c2dd271dfcc))
+* **supermicro:** read the ASPEED subsampling code as decimal 422 or 444 ([5d7cd8c](https://github.com/a5m0/ipmi-connect/commit/5d7cd8c36a5fe643f53c46b2393ef0a0ed2c4956))
+
 ## [0.4.0](https://github.com/a5m0/ipmi-connect/compare/v0.3.0...v0.4.0) (2026-11-20)
 
 ### Features
