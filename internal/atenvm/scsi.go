@@ -7,6 +7,7 @@ const (
 	CmdTestUnitReady              byte = 0x00
 	CmdRequestSense               byte = 0x03
 	CmdInquiry                    byte = 0x12
+	CmdModeSelect6                byte = 0x15
 	CmdModeSense6                 byte = 0x1A
 	CmdStartStopUnit              byte = 0x1B
 	CmdPreventAllowMediumRemoval  byte = 0x1E
@@ -19,6 +20,7 @@ const (
 	CmdGetEventStatusNotification byte = 0x4A
 	CmdReadDiscInformation        byte = 0x51
 	CmdReadTrackInformation       byte = 0x52
+	CmdModeSelect10               byte = 0x55
 	CmdModeSense10                byte = 0x5A
 	CmdRead12                     byte = 0xA8
 	CmdWrite12                    byte = 0xAA
@@ -43,6 +45,8 @@ type SCSITarget interface {
 	Execute(cdb []byte, dataLen uint32) (data []byte, ok bool)
 	// WriteData applies a host OUT transfer (WRITE(10)/(12)); it returns a CSW status.
 	WriteData(cdb []byte, data []byte) byte
+	// PeekSense returns the pending sense and leaves it for the next REQUEST SENSE.
+	PeekSense() (key, asc, ascq byte)
 }
 
 // readRange decodes a READ(10)/(12) into the byte range to send, bounded by the host transfer

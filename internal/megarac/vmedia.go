@@ -471,17 +471,23 @@ func (t *mediaTunnel) execute(req []byte) []byte {
 		t.changed = false
 		return scsiReply(req, 1, 0x06, 0x28, 0, nil) // unit attention: medium may have changed
 	}
-	return t.slot.execute(req)
+	return t.slot.execute(req, t.dedicated)
 }
 
 // requestSense is REQUEST SENSE for the target's pending sense.
 var requestSense = []byte{atenvm.CmdRequestSense, 0, 0, 0, 18, 0}
 
-// execute runs one SCSI request against the drive.
-func (d *mediaSlot) execute(req []byte) []byte {
+// execute runs one SCSI request against the drive. Dedicated ports differ from the ASMB8's tunnel
+// in three ways, all upstream's: the sense of a failed command stays pending for REQUEST SENSE, a
+// WRITE is answered with the whole request, and MODE SELECT succeeds without effect.
+func (d *mediaSlot) execute(req []byte, dedicated bool) []byte {
 	cdb := make([]byte, scsiCDBLen)
 	copy(cdb, req[scsiCDBAt:min(len(req), scsiCDBAt+scsiCDBLen)])
 	fail := func() []byte {
+		if dedicated {
+			key, asc, ascq := d.target.PeekSense()
+			return scsiReply(req, 1, key, asc, ascq, nil)
+		}
 		sense, _ := d.target.Execute(requestSense, 18)
 		if len(sense) < 14 {
 			return scsiReply(req, 1, 0x04, 0x44, 0, nil) // hardware error: internal target failure
@@ -494,10 +500,21 @@ func (d *mediaSlot) execute(req []byte) []byte {
 		if len(req) > scsiDataAt {
 			data = req[scsiDataAt:]
 		}
-		if d.target.WriteData(cdb, data) != atenvm.CSWStatusGood {
+		ok := d.target.WriteData(cdb, data) == atenvm.CSWStatusGood
+		switch {
+		case dedicated && ok:
+			return echoReply(req, 0, 0, 0, 0)
+		case dedicated:
+			key, asc, ascq := d.target.PeekSense()
+			return echoReply(req, 1, key, asc, ascq)
+		case !ok:
 			return fail()
 		}
 		return scsiReply(req, 0, 0, 0, 0, nil)
+	case atenvm.CmdModeSelect6, atenvm.CmdModeSelect10:
+		if dedicated {
+			return scsiReply(req, 0, 0, 0, 0, nil) // there are no drive settings to change
+		}
 	case atenvm.CmdRead10, atenvm.CmdRead12:
 		blocks := uint64(binary.BigEndian.Uint16(cdb[7:]))
 		if cdb[0] == atenvm.CmdRead12 {

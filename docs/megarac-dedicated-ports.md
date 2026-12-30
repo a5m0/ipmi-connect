@@ -61,8 +61,14 @@ quantiser tables.
 
 Each drive has its own connection, open while an image is in it, so all three can be used at once
 and the ASMB8's two-minute wait does not apply. The framing is the ASMB8's
-([asus-asmb8-ikvm.md](asus-asmb8-ikvm.md)), except that replies also carry the data length in the
-first four bytes of the body, and AMI's private opcodes (0xF0 and up) get an empty success.
+([asus-asmb8-ikvm.md](asus-asmb8-ikvm.md)), except that:
+
+- Replies also carry the data length in the first four bytes of the body.
+- The reply to a WRITE echoes the whole request, its data included, with both data lengths 0.
+  Upstream recorded floppy and removable disk writes as working on the RD450X with this form.
+- The sense of a failed command is in the reply and also stays pending for REQUEST SENSE.
+- MODE SELECT (0x15, 0x55) succeeds and changes nothing.
+- AMI's private opcodes (0xF0 and up) get an empty success.
 
 ## Detection
 

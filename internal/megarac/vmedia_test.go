@@ -363,6 +363,11 @@ func TestMediaDiskWrites(t *testing.T) {
 	if !bytes.Equal(img.bytes(5*512, 2*512), block) {
 		t.Error("WRITE(10) did not reach the image")
 	}
+	// The ASMB8's replies never echo the data, and it was verified without MODE SELECT.
+	if r := f.scsi([]byte{0x2A, 0, 0, 0, 0, 5, 0, 0, 2, 0}, block); len(r.frame) != scsiDataAt {
+		t.Errorf("WRITE(10) reply of %d bytes, want %d", len(r.frame), scsiDataAt)
+	}
+	sense(t, "MODE SELECT(6)", f.scsi([]byte{0x15, 0x10, 0, 0, 12, 0}, make([]byte, 12)), 1, 0x05, 0x20, 0)
 	// A data length that does not match the CDB is refused untouched.
 	before := img.bytes(9*512, 512)
 	if r := f.scsi([]byte{0x2A, 0, 0, 0, 0, 9, 0, 0, 2, 0}, make([]byte, 512)); r.status != 1 {
