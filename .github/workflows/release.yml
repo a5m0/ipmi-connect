@@ -2,7 +2,8 @@ name: Release
 
 # Manual only: a release (and anything published) needs someone to start this workflow. With
 # dry_run (the default) everything is built and checked and uploaded as a workflow artifact, but
-# no tag, GitHub release, attestation or changelog commit is made. Nothing is ever published to
+# no tag, GitHub release, attestation or changelog commit is made. If no release is due, a dry run
+# builds a test version (such as 0.5.1-dry-run) and a real one stops. Nothing is ever published to
 # Flathub.
 #
 # Only the publish job can write to the repository, and it runs no build tools or dependencies.
@@ -47,7 +48,11 @@ jobs:
         env:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          scripts/release.sh prepare release-notes
+          if [ "$DRY_RUN" = true ]; then
+            scripts/release.sh prepare release-notes --dry-run
+          else
+            scripts/release.sh prepare release-notes
+          fi
           echo "version=$(cat release-notes/version)" >> "$GITHUB_OUTPUT"
           { echo "Dry run: $DRY_RUN"; echo; cat release-notes/notes.md; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
