@@ -50,7 +50,7 @@ jobs:
           echo "Last release: $last" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 26 # semantic-release needs 26.13 or newer
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefix .github/release
       - id: next
         env:
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: ${{ !inputs.dry_run }}
         with:
-          node-version: 22
+          node-version: 26 # semantic-release needs 26.13 or newer
       - name: Publish with semantic-release
         if: ${{ !inputs.dry_run }}
         env:
