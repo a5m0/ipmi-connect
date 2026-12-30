@@ -40,6 +40,11 @@ func (s *senseState) peek() (byte, byte) {
 	return s.key, s.asc
 }
 
+// PeekSense implements SCSITarget.
+func (t *scsiTarget) PeekSense() (key, asc, ascq byte) {
+	return t.sense.key, t.sense.asc, t.sense.ascq
+}
+
 // take returns the 18-byte fixed-format sense data and clears the pending sense.
 func (s *senseState) take() []byte {
 	b := make([]byte, 18)

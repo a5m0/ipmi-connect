@@ -297,6 +297,94 @@ func TestDedicatedPortsServeDrivesIndependently(t *testing.T) {
 	}
 }
 
+// Dedicated ports expect other replies to writes, failures and MODE SELECT than the ASMB8 does.
+func TestDedicatedPortDiskCommands(t *testing.T) {
+	block := bytes.Repeat([]byte{0x3A}, 512)
+	write10 := []byte{0x2A, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0}
+	write12 := []byte{0xAA, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0}
+	readPastEnd := []byte{0x28, 0, 0, 0, 0, 64, 0, 0, 1, 0, 0, 0}
+	for _, readOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("read-only=%t", readOnly), func(t *testing.T) {
+			b := newDedicatedBMC(t, true)
+			c, _ := b.client()
+			startDedicated(t, b, c)
+			p := filepath.Join(t.TempDir(), "disk.img")
+			if err := os.WriteFile(p, make([]byte, 64*512), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			im, err := c.AddImage(p, readOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := make(chan error, 1)
+			go func() { res <- c.MapImage(im.ID, bmc.TargetRemovable) }()
+			m := b.nextMedia()
+			m.accept(1)
+			if err := <-res; err != nil {
+				t.Fatal(err)
+			}
+			// exchange checks the reply is the first echo bytes of the request with the two data
+			// lengths 0, status set, the direction to the BMC and a valid checksum.
+			exchange := func(what string, cdb, data []byte, echo int, status [4]byte) {
+				t.Helper()
+				m.seq++
+				req := scsiRequest(m.seq, cdb, data)
+				if len(data) > 0 {
+					binary.LittleEndian.PutUint32(req[scsiDataLenAt:], uint32(len(data)))
+				}
+				m.write(req)
+				want := bytes.Clone(req[:echo])
+				want[19] = directionIn
+				binary.LittleEndian.PutUint32(want[12:], uint32(echo-iusbHeaderLen))
+				clear(want[iusbHeaderLen : iusbHeaderLen+4])
+				copy(want[scsiStatusAt:], status[:])
+				clear(want[scsiDataLenAt:scsiDataAt])
+				setIUSBChecksum(want)
+				if got := m.read(); !bytes.Equal(got, want) {
+					t.Errorf("%s: reply of %d bytes, status % x; want %d bytes, status % x",
+						what, len(got), got[scsiStatusAt:scsiDataLenAt], len(want), status)
+				}
+			}
+			senseIs := func(key, asc byte) {
+				t.Helper()
+				r := m.scsiRaw([]byte{0x03, 0, 0, 0, 18, 0})
+				if len(r) != scsiDataAt+18 || r[scsiDataAt+2] != key || r[scsiDataAt+12] != asc {
+					t.Errorf("REQUEST SENSE: % x, want key %02x asc %02x", r[scsiDataAt:], key, asc)
+				}
+			}
+
+			var status [4]byte
+			if readOnly {
+				status = [4]byte{1, 0x07, 0x27, 0} // data protect: write protected
+			}
+			exchange("WRITE(10)", write10, block, scsiDataAt+512, status)
+			exchange("WRITE(12)", write12, block, scsiDataAt+512, status)
+			if readOnly {
+				senseIs(0x07, 0x27)
+			}
+			senseIs(0, 0) // reading it cleared it
+			exchange("short WRITE", write10, block[:100], scsiDataAt+100, func() [4]byte {
+				if readOnly {
+					return status
+				}
+				return [4]byte{1, 0x05, 0x24, 0}
+			}())
+			exchange("READ past the end", readPastEnd, nil, scsiDataAt, [4]byte{1, 0x05, 0x21, 0})
+			senseIs(0x05, 0x21)
+			exchange("MODE SELECT(6)", []byte{0x15, 0x10, 0, 0, 12}, make([]byte, 12), scsiDataAt, [4]byte{})
+			exchange("MODE SELECT(10)", []byte{0x55, 0x10, 0, 0, 0, 0, 0, 0, 16}, make([]byte, 16), scsiDataAt, [4]byte{})
+
+			want := make([]byte, 64*512)
+			if !readOnly {
+				copy(want[512:], bytes.Repeat(block, 2))
+			}
+			if got, err := os.ReadFile(p); err != nil || !bytes.Equal(got, want) {
+				t.Errorf("the image does not hold what was written (err %v)", err)
+			}
+		})
+	}
+}
+
 func (f *fakeMediaBMC) scsiRaw(cdb []byte) []byte {
 	f.t.Helper()
 	f.seq++

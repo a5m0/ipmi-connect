@@ -105,3 +105,12 @@ func scsiReply(req []byte, status, key, asc, ascq byte, data []byte) []byte {
 	setIUSBChecksum(rep)
 	return rep
 }
+
+// echoReply answers a WRITE on a dedicated port: the whole request echoed, data included, with the
+// data length 0. The RD450X's writes were verified with this form, the ASMB8's with scsiReply's.
+func echoReply(req []byte, status, key, asc, ascq byte) []byte {
+	rep := append(scsiReply(req, status, key, asc, ascq, nil), req[min(len(req), scsiDataAt):]...)
+	binary.LittleEndian.PutUint32(rep[12:], uint32(len(rep)-iusbHeaderLen))
+	setIUSBChecksum(rep)
+	return rep
+}
