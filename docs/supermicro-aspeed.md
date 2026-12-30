@@ -32,9 +32,9 @@ How `ipmi-connect` handles it:
   certificate like any other. It never falls back to the plain port.
 - **From then on** the device is remembered as having an encrypted KVM, and a plain ticket is refused.
   To accept one (say you turned the option off), forget the device and connect again.
-- **On a port other than 3520** the certificate cannot be shown in advance. The connection works if
-  the port presents a certificate already pinned (normally the web server's) or one signed by a
-  trusted authority, and otherwise stops with an error.
+- **On a port other than 3520** the certificate cannot be shown in advance. If it is neither already
+  pinned (normally it is the web server's) nor signed by a trusted authority, you are asked about it
+  after the login; nothing is sent on that port before you agree.
 
 ## Video: encoding `0x57`
 

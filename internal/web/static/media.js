@@ -24,7 +24,7 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function baseName(path) { return path.split('/').pop(); }
+function baseName(path) { return path.split(/[\\/]/).pop(); }
 
 export function setupMedia(apiFetch) {
   const button = document.getElementById('btnMedia');

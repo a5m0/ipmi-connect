@@ -47,6 +47,13 @@ func DataDir() (string, error) {
 		}
 		return filepath.Join(home, ".local", "share", appDir), nil
 	}
+	if runtime.GOOS == "windows" {
+		base, err := os.UserCacheDir() // %LocalAppData%: disk images have no place in a roaming profile
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(base, appDir), nil
+	}
 	return Dir() // macOS and others: alongside the configuration
 }
 

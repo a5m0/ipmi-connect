@@ -168,7 +168,9 @@ the KVM token (status 255, size 41). The test board did not ask for it.
 
 `POWER_STATUS` (34) with no payload asks for the state; the reply carries it in `status`.
 `POWER_CONTROL_REQUEST` (35) carries the IPMI chassis code in `status`: 0 off, 1 on, 2 cycle,
-3 hard reset, 5 soft off; the result comes back as `POWER_CONTROL_RESPONSE` (36).
+3 hard reset, 5 soft off; the result comes back as `POWER_CONTROL_RESPONSE` (36), with 0
+in the low byte of `status` for an accepted command (from upstream's RD450X work; not yet seen here).
+The response does not name its command. No response within 5 s is logged, not reported as a failure.
 
 ### 3.7 Keyboard LEDs (verified)
 

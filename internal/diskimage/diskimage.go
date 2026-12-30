@@ -18,6 +18,8 @@ import (
 	"github.com/diskfs/go-diskfs/disk"
 	"github.com/diskfs/go-diskfs/filesystem"
 	"github.com/diskfs/go-diskfs/partition/mbr"
+
+	"github.com/a5m0/ipmi-connect/internal/hidden"
 )
 
 const (
@@ -194,10 +196,10 @@ func spaceNeeded(dir string) (int64, error) {
 }
 
 // skipHidden makes WalkDir pass over hidden entries (dotfiles and dot-folders such as .git,
-// .ssh or .env), which a user copying a folder into a disk image for another machine rarely
+// .ssh or .env, and on Windows anything with the hidden attribute), which a user copying a folder into a disk image for another machine rarely
 // means to include. It returns nil for entries to keep.
 func skipHidden(root, p string, e fs.DirEntry) error {
-	if p == root || !strings.HasPrefix(e.Name(), ".") {
+	if p == root || !hidden.Is(p) {
 		return nil
 	}
 	if e.IsDir() {

@@ -66,7 +66,7 @@ export function createPicker(apiFetch) {
       rootsSelect.dataset.roots = roots.join('\n');
       rootsSelect.replaceChildren(...roots.map((r) => el('option', { value: r, textContent: r })));
     }
-    const root = roots.filter((r) => data.path === r || data.path.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
+    const root = roots.filter((r) => data.path === r || data.path.startsWith(`${r}/`) || data.path.startsWith(`${r}\\`)).sort((a, b) => b.length - a.length)[0];
     if (root) rootsSelect.value = root;
     remember(data.path);
     pathLabel.replaceChildren(el('span', { textContent: data.path }));

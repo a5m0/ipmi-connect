@@ -185,6 +185,10 @@ func (e *Endpoint) DialPort(ctx context.Context, port int) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", netip.AddrPortFrom(e.addr, uint16(port)).String())
 }
 
+// minPing is the shortest round trip Ping reports. 0 means unknown, but it is what a coarse clock
+// (Windows) can measure on a fast network.
+const minPing = 100 * time.Microsecond
+
 // Ping times a TCP connect to the BMC's web port: one SYN/SYN-ACK round trip. Nothing is sent
 // on the connection, so it costs the BMC no login or TLS handshake.
 func (e *Endpoint) Ping(ctx context.Context) (time.Duration, error) {
@@ -193,7 +197,7 @@ func (e *Endpoint) Ping(ctx context.Context) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
-	rtt := time.Since(start)
+	rtt := max(time.Since(start), minPing)
 	_ = conn.Close()
 	return rtt, nil
 }

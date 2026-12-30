@@ -4,14 +4,17 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/a5m0/ipmi-connect/internal/bmc"
 	"github.com/a5m0/ipmi-connect/internal/trust"
 )
 
@@ -145,6 +148,59 @@ func TestClientStopsOnAnUntrustedKVMCertificate(t *testing.T) {
 	}
 	if remembersKVMTLS(c) {
 		t.Error("a failed connection was remembered as encrypted")
+	}
+}
+
+// Only the ticket names a "KVM SSL" port other than the default, so its certificate has to be put to
+// the user after login.
+func TestPrepareReportsAnUnconfirmedKVMCertificate(t *testing.T) {
+	cert, leaf := testCert(t)
+	addr, _ := serveFakeRFB(t, tlsListener(t, cert), func(int) rfbConn { return rfbConn{keyboardMouse: true} })
+	_, port, _ := net.SplitHostPort(addr)
+	kvmPort, _ := strconv.Atoi(port)
+
+	c, _ := kvmClient(t, &fakeBMCWeb{kvmTLS: true, kvmPort: kvmPort}, addr, nil)
+	var found *bmc.UnconfirmedChannels
+	if err := c.Prepare(context.Background()); !errors.As(err, &found) || len(found.TLS) != 1 ||
+		found.TLS[0].Endpoint != "kvm" || found.TLS[0].Cert.Fingerprint != trust.Fingerprint(leaf) {
+		t.Fatalf("Prepare = %v, want the KVM port's certificate to confirm", err)
+	}
+
+	web := &fakeBMCWeb{kvmTLS: true, kvmPort: kvmPort}
+	c, ports := kvmClient(t, web, addr, leaf)
+	if err := c.Prepare(context.Background()); err != nil {
+		t.Fatalf("Prepare with the certificate accepted: %v", err)
+	}
+	sink := &recordingSink{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { cancel(); c.Logout() }()
+	go c.Run(ctx, sink)
+	waitFor(t, "a decoded frame", func() bool { n, _, _, _, _ := sink.snapshot(); return n > 0 })
+	if got := <-ports; got != kvmPort {
+		t.Errorf("dialled port %d, want %d", got, kvmPort)
+	}
+	web.mu.Lock()
+	defer web.mu.Unlock()
+	if web.tickets != 1 {
+		t.Errorf("%d tickets fetched, want 1: the first connection uses Prepare's", web.tickets)
+	}
+}
+
+// What Prepare cannot find out is left to Run, which retries.
+func TestPrepareLeavesFailuresToRun(t *testing.T) {
+	c, _ := kvmClient(t, &fakeBMCWeb{jnlpFails: 100}, "127.0.0.1:1", nil)
+	if err := c.Prepare(context.Background()); err != nil {
+		t.Errorf("no ticket: %v", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	c, _ = kvmClient(t, &fakeBMCWeb{kvmTLS: true, kvmPort: closed}, "127.0.0.1:1", nil)
+	if err := c.Prepare(context.Background()); err != nil {
+		t.Errorf("closed KVM port: %v", err)
 	}
 }
 

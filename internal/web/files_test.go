@@ -45,7 +45,7 @@ func TestFileBrowser(t *testing.T) {
 	for _, name := range []string{"Zeta", "alpha", ".git"} {
 		_ = os.Mkdir(filepath.Join(dir, name), 0o700)
 	}
-	_ = os.Symlink(filepath.Join(dir, "b.iso"), filepath.Join(dir, "link.iso"))
+	linkErr := os.Symlink(filepath.Join(dir, "b.iso"), filepath.Join(dir, "link.iso"))
 
 	code, l := list(t, srv, h, "path="+url.QueryEscape(dir)+"&mode=file")
 	if code != 200 {
@@ -57,6 +57,10 @@ func TestFileBrowser(t *testing.T) {
 	}
 	// Folders first, then images, each sorted case-insensitively; no hidden entries, no other files.
 	want := []string{"alpha", "Zeta", "a.IMG", "b.iso", "link.iso"}
+	if linkErr != nil {
+		t.Logf("no links in this test: %v", linkErr) // Windows needs a privilege for them
+		want = want[:4]
+	}
 	if len(got) != len(want) {
 		t.Fatalf("entries %v, want %v", got, want)
 	}

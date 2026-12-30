@@ -33,7 +33,9 @@ const (
 	idleDead = 3 * pollInterval
 	// disconnectWait bounds the wait for STOP_SESSION to be sent.
 	disconnectWait = 2 * time.Second
-	absoluteMouse  = 2
+	// powerReplyTimeout is how long to wait for the result of a power command.
+	powerReplyTimeout = 5 * time.Second
+	absoluteMouse     = 2
 )
 
 // keepAliveInterval is how often a dedicated port is told the client is there; a variable so tests
@@ -116,6 +118,10 @@ type Session struct {
 	height    atomic.Int32
 	leds      atomic.Value // KeyboardLEDs
 
+	powerMu      sync.Mutex    // keeps powerReplies in the order the commands went out
+	powerReplies []chan uint16 // one per command the BMC has not answered
+	powerWait    time.Duration
+
 	inputMu  sync.Mutex // keeps reports in order with the state they describe
 	keys     keyboardReport
 	hid      hidState
@@ -127,7 +133,8 @@ type Session struct {
 }
 
 func newSession(conn net.Conn, r *bufio.Reader, cred credentials) *Session {
-	s := &Session{conn: conn, r: r, cred: cred, out: make(chan []byte, sendQueueLen), done: make(chan struct{})}
+	s := &Session{conn: conn, r: r, cred: cred, out: make(chan []byte, sendQueueLen), done: make(chan struct{}),
+		powerWait: powerReplyTimeout}
 	s.power.Store(bmc.PowerStateUnknown)
 	s.leds.Store(KeyboardLEDs{})
 	return s
@@ -275,6 +282,7 @@ func (s *Session) handle(m message, sink Sink) error {
 		}
 		s.power.Store(state)
 	case typePowerResponse:
+		s.powerAnswered(m.Status & 0xff) // only the low byte is the result
 		s.enqueue(header(typePowerStatus, 0, 0))
 	case typeKeyboardLEDs:
 		if len(m.Payload) == 0 {
@@ -428,14 +436,53 @@ func (s *Session) RequestFrameRefresh() error {
 	return s.send(header(typeFullScreen, 0, 0))
 }
 
-// PowerControl sends a power command over the KVM session.
+// PowerControl sends a power command over the KVM session and waits for the BMC's result. Success
+// means the BMC accepted the command, not that the host has changed state. A BMC that does not
+// answer is not reported as a failure: the command was sent, and may well have worked.
 func (s *Session) PowerControl(action bmc.PowerAction) error {
 	code, ok := powerCodes[action]
 	if !ok {
 		return fmt.Errorf("unknown power action: %s", action)
 	}
+	reply := make(chan uint16, 1)
+	s.powerMu.Lock()
+	err := s.send(header(typePowerControl, 0, code))
+	if err == nil {
+		s.powerReplies = append(s.powerReplies, reply)
+	}
+	s.powerMu.Unlock()
+	if err != nil {
+		return err
+	}
 	log.Printf("[MegaRAC] Power %q sent over the KVM session", action)
-	return s.send(header(typePowerControl, 0, code))
+
+	timeout := time.NewTimer(s.powerWait)
+	defer timeout.Stop()
+	select {
+	case result := <-reply:
+		if result != 0 {
+			return fmt.Errorf("the BMC rejected the power command (result %d)", result)
+		}
+		return nil
+	case <-s.done:
+		return errors.New("the KVM session ended before the BMC answered the power command; check the host's power state")
+	case <-timeout.C:
+		log.Printf("[MegaRAC] No answer to power %q within %v", action, s.powerWait)
+		return nil
+	}
+}
+
+// powerAnswered hands a result to the oldest unanswered command: the message does not say which
+// command it is for. Commands stay in line after they time out, so that a late answer is never
+// taken for the next command's.
+func (s *Session) powerAnswered(result uint16) {
+	log.Printf("[MegaRAC] Power command result %d", result)
+	s.powerMu.Lock()
+	defer s.powerMu.Unlock()
+	if len(s.powerReplies) > 0 {
+		s.powerReplies[0] <- result
+		s.powerReplies = s.powerReplies[1:]
+	}
 }
 
 // SetMediaState tells the BMC that media redirection started (on) or stopped, as JViewer does

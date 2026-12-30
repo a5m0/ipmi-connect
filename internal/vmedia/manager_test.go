@@ -100,6 +100,7 @@ func (b *fakeBMC) mapped() map[uint16]bool {
 
 func newManager(t *testing.T) (*vmedia.Manager, *fakeBMC) {
 	t.Helper()
+	t.TempDir() // cleaned up after m.Close: Windows cannot delete an open image
 	b := &fakeBMC{maps: map[uint16]bool{}}
 	m := vmedia.NewManager(b.opener)
 	t.Cleanup(m.Close)

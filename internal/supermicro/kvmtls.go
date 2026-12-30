@@ -61,6 +61,31 @@ func (c *Client) setKVMSecurity(s KVMSecurity) {
 	}
 }
 
+// Prepare fetches the ticket for the first KVM connection after Login. If it names a TLS port whose
+// certificate the user has not accepted, it returns a *bmc.UnconfirmedChannels: the probe before
+// login knows only the default port. Any other failure is left for Run, which retries.
+func (c *Client) Prepare(ctx context.Context) error {
+	ticket, err := c.web.FetchTicket(c.host)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		log.Printf("[Supermicro] KVM ticket: %v", err)
+		return nil
+	}
+	if ticket.TLS {
+		if res, ok := probeKVMTLS(ctx, c.ep, ticket.Port); ok {
+			if err := c.ep.Unconfirmed(res); err != nil {
+				return err
+			}
+		}
+	}
+	c.mu.Lock()
+	c.prepared = &ticket
+	c.mu.Unlock()
+	return ctx.Err()
+}
+
 // ProbeKVMTLS learns the certificate of the "KVM SSL" port, without authenticating, so that the
 // user can confirm it before logging in. It reports false if nothing there speaks TLS. An open
 // port does not prove that the KVM will use it: see the ticket.

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/a5m0/ipmi-connect/internal/hidden"
 )
 
 // maxListing bounds one folder listing.
@@ -24,7 +26,7 @@ type fileEntry struct {
 // the home folder and the application's private media folder, plus any given with
 // --media-dir) and individual files picked in the desktop's file chooser. Paths are resolved
 // through symlinks before the check, so a link inside a root cannot reach outside it, and hidden
-// entries below a root (~/.ssh, ~/.config, ...) are never offered or accepted.
+// entries below a root (~/.ssh, ~/.config, on Windows AppData, ...) are never offered or accepted.
 type MediaRoots struct {
 	mu    sync.Mutex
 	roots []string        // resolved, cleaned absolute folders
@@ -147,7 +149,7 @@ func (m *MediaRoots) contain(real string) (string, bool) {
 		if !filepath.IsLocal(rel) {
 			continue // outside the root
 		}
-		if hasHiddenComponent(rel) {
+		if hasHiddenComponent(r, rel) {
 			continue
 		}
 		return filepath.Join(r, rel), true
@@ -155,9 +157,12 @@ func (m *MediaRoots) contain(real string) (string, bool) {
 	return "", false
 }
 
-func hasHiddenComponent(rel string) bool {
+// hasHiddenComponent reports whether any component of rel, a path below root, is hidden.
+func hasHiddenComponent(root, rel string) bool {
+	path := root
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
-		if strings.HasPrefix(part, ".") {
+		path = filepath.Join(path, part)
+		if hidden.Is(path) {
 			return true
 		}
 	}
