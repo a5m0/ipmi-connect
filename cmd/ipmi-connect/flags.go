@@ -44,7 +44,7 @@ func printUsage() {
 	name := os.Args[0]
 	p := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format, a...) }
 	p("Usage: %s [--desktop] [options]\n       %s <host> [options]\n\n", name, name)
-	p("Browser KVM console for legacy Dell (Avocent), Supermicro (ATEN) and AMI MegaRAC BMCs.\n")
+	p("Browser KVM console for legacy Dell (Avocent, iDRAC7/8), Supermicro (ATEN) and AMI MegaRAC BMCs.\n")
 	p("Without a host it starts the desktop connection manager in your browser.\n\n")
 	p("Options:\n")
 	p("  --desktop                 Start the connection manager (the default without a host)\n")

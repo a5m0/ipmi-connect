@@ -97,8 +97,8 @@ Dependencies flow top to bottom. Each item lists its acceptance criteria.
   the repository URL from the last component (`github.com/a5m0/IPMIConnect`, which does not
   exist): a Flathub submission needs either `io.github.a5m0.ipmi-connect` or a reviewer
   exception. Decide before the first public Flatpak release; see packaging/flatpak/README.md.
-- **D11: Go 1.27.4 toolchain.** `go.mod` keeps `go 1.27.2` as the minimum and adds
-  `toolchain go1.27.4` for the net/http and crypto/x509 fixes govulncheck reported.
+- **D11: Go 1.27.5 toolchain.** `go.mod` keeps `go 1.27.2` as the minimum and adds
+  `toolchain go1.27.5` for the net/http, encoding/json and crypto/x509 fixes govulncheck reported.
 - **D12: the launch link stays in the browser's command line.** A private-file handoff would
   hide it from other local users, but Ubuntu's snap Firefox cannot read `/run/user` or hidden
   folders. The link is no longer logged on desktop launches; the residual risk is documented.
@@ -166,7 +166,7 @@ Dependencies flow top to bottom. Each item lists its acceptance criteria.
 | R7 | One stored consent silently accepted a later TLS strip on the Dell KVM port | Low | Fixed: KVM TLS remembered, downgrade re-asks |
 | R8 | No probe handshake deadline; portal response sender unchecked; binding WaitGroup misuse | Info | Fixed |
 | R8 | Fixed CLI port could be squatted after exit | Info | Documented |
-| R8 | Banner-detected vendor may show a second certificate as "changed" | Info | Open (edge case: only when ports did not identify the vendor) |
+| R8 | Banner-detected vendor may show a second certificate as "changed" | Low | Fixed: a KVM certificate is reported as changed only once one has been accepted for the device (auto-detected iDRACs always took this path) |
 | R9 | Intermediate-folder symlink race in shared writable media folders | Suspicion | Documented |
 
 ## Test results (development environment, 2026-11-18)
@@ -224,5 +224,5 @@ pinning `InsecureSkipVerify` (`trust.go`) and the request to the BMC the user ch
 - Opt-in password storage via the Secret portal / Secret Service.
 - Re-validate the launch-link handoff (R1) if confined browsers gain access to a private
   location, or offer it where the browser is known to be unconfined.
-- Supermicro "KVM SSL" firmware; newer BMC generations.
+- Newer BMC generations.
 - A ChromeOS Isolated Web App front end.

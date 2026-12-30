@@ -49,6 +49,16 @@ func TestDetectByBanner(t *testing.T) {
 		{"dell", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Server", "Mbedthis-Appweb/2.4.2") }, bmc.TargetDell},
 		{"supermicro", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Server", "lighttpd/1.4.32") }, bmc.TargetSupermicro},
 		{"megarac", megaracPage, bmc.TargetMegaRAC},
+		{"megarac on lighttpd, like the RD450X", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Server", "lighttpd/1.4.23")
+			megaracPage(w, r)
+		}, bmc.TargetMegaRAC},
+		{"megarac with a vendor's login page", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Server", "lighttpd/1.4.23")
+			if r.URL.Path == "/rpc/WEBSES/validate.asp" {
+				_, _ = io.WriteString(w, "WEBVAR_JSONVAR_WEB_SESSION_VALIDATE = { HAPI_STATUS:0 };")
+			}
+		}, bmc.TargetMegaRAC},
 		{"unknown", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "<title>Router</title>") }, ""},
 	}
 	for _, c := range cases {

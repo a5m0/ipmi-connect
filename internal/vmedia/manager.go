@@ -201,6 +201,11 @@ func (m *Manager) attach(ctx context.Context, mp *mapping, im *image, target bmc
 		_ = f.Close()
 		return context.Canceled
 	}
+	if r, ok := sess.(DriveLossReporter); ok && !r.Attached(disk) {
+		m.mu.Unlock()
+		_ = f.Close()
+		return fmt.Errorf("the BMC closed the %s drive as soon as it was attached", target)
+	}
 	mp.disk, mp.file, mp.mounting = disk, f, false
 	m.lastErr = ""
 	m.mu.Unlock()
@@ -231,9 +236,20 @@ func (m *Manager) ensureSession(ctx context.Context) (Session, error) {
 	return sess, nil
 }
 
-// watch clears every mapping when a session ends on its own.
+// watch clears a mapping when its drive is lost, and every mapping when a session ends on its own.
 func (m *Manager) watch(sess Session) {
-	<-sess.Done()
+	var lost <-chan LostDrive // nil, so never ready, for sessions that only end as a whole
+	if r, ok := sess.(DriveLossReporter); ok {
+		lost = r.Lost()
+	}
+	for ended := false; !ended; {
+		select {
+		case d := <-lost:
+			m.driveLost(sess, d)
+		case <-sess.Done():
+			ended = true
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.session != sess {
@@ -244,6 +260,28 @@ func (m *Manager) watch(sess Session) {
 		log.Printf("[VMedia] %v", err)
 	}
 	m.releaseAllLocked()
+}
+
+// driveLost clears the mapping of one drive that failed while the session goes on.
+func (m *Manager) driveLost(sess Session, d LostDrive) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.session != sess {
+		return
+	}
+	for t, mp := range m.drives {
+		if mp.mounting || mp.disk != d.Disk {
+			continue
+		}
+		if mp.file != nil {
+			_ = mp.file.Close()
+		}
+		delete(m.drives, t)
+		m.lastErr = d.Err.Error()
+		log.Printf("[VMedia] %v", d.Err)
+		go m.closeIfIdle()
+		return
+	}
 }
 
 // releaseAllLocked forgets the session and every attached drive.

@@ -145,7 +145,7 @@ func TestParseLaunch(t *testing.T) {
 	cases := map[string]string{
 		"not a jnlp":    `<html>login</html>`,
 		"no token":      `<jnlp><argument>-webcookie</argument><argument>c</argument></jnlp>`,
-		"bad port":      `<jnlp><argument>-kvmtoken</argument><argument>t</argument><argument>-webcookie</argument><argument>c</argument><argument>-kvmport</argument><argument>99999</argument></jnlp>`,
+		"bad port":      `<jnlp><argument>-kvmtoken</argument><argument>t</argument><argument>-webcookie</argument><argument>c</argument><argument>-singleportenabled</argument><argument>1</argument><argument>-kvmport</argument><argument>99999</argument></jnlp>`,
 		"long token":    `<jnlp><argument>-kvmtoken</argument><argument>` + strings.Repeat("t", 200) + `</argument><argument>-webcookie</argument><argument>c</argument></jnlp>`,
 		"control chars": `<jnlp><argument>-kvmtoken</argument><argument>t</argument><argument>-webcookie</argument><argument>c&#13;&#10;x</argument></jnlp>`,
 	}
@@ -154,7 +154,7 @@ func TestParseLaunch(t *testing.T) {
 			t.Errorf("%s: want an error", name)
 		}
 	}
-	l, err := parseLaunch(`<jnlp><argument>-kvmtoken</argument><argument>t</argument><argument>-webcookie</argument><argument>c</argument></jnlp>`)
+	l, err := parseLaunch(`<jnlp><argument>-kvmtoken</argument><argument>t</argument><argument>-webcookie</argument><argument>c</argument><argument>-singleportenabled</argument><argument>1</argument></jnlp>`)
 	if err != nil || l.KVMPort != 443 || l.WebPort != 443 || l.Secure {
 		t.Errorf("defaults %+v, %v", l, err)
 	}

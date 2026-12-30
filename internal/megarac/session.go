@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/a5m0/ipmi-connect/internal/aspeed"
 	"github.com/a5m0/ipmi-connect/internal/bmc"
 	"github.com/a5m0/ipmi-connect/internal/debuglog"
 )
@@ -34,6 +35,10 @@ const (
 	disconnectWait = 2 * time.Second
 	absoluteMouse  = 2
 )
+
+// keepAliveInterval is how often a dedicated port is told the client is there; a variable so tests
+// can shorten it.
+var keepAliveInterval = 5 * time.Second
 
 // ErrEncryptionRequired means the BMC requires keyboard and mouse encryption, which is not
 // implemented: input would be dropped.
@@ -88,10 +93,13 @@ type Sink interface {
 // credentials are what the session presents to the BMC.
 type credentials struct {
 	kvmToken, webCookie, user, clientIP string
+	clientMAC                           string // dedicated port only
 }
 
-// Session is one tunnelled IVTP session.
+// Session is one IVTP session, tunnelled through the web port or on a dedicated one.
 type Session struct {
+	dedicated bool
+
 	conn net.Conn
 	r    *bufio.Reader
 	cred credentials
@@ -122,6 +130,15 @@ func newSession(conn net.Conn, r *bufio.Reader, cred credentials) *Session {
 	s := &Session{conn: conn, r: r, cred: cred, out: make(chan []byte, sendQueueLen), done: make(chan struct{})}
 	s.power.Store(bmc.PowerStateUnknown)
 	s.leds.Store(KeyboardLEDs{})
+	return s
+}
+
+// newDedicatedSession is a session on the KVM's own port, whose handshake, keepalive, refresh and
+// colours differ from the tunnelled one's.
+func newDedicatedSession(conn net.Conn, cred credentials) *Session {
+	s := newSession(conn, bufio.NewReader(conn), cred)
+	s.dedicated = true
+	s.video.config = aspeed.MegaRACConfig()
 	return s
 }
 
@@ -161,6 +178,12 @@ func (s *Session) Run(ctx context.Context, sink Sink) error {
 	defer handshake.Stop()
 	poll := time.NewTicker(pollInterval)
 	defer poll.Stop()
+	var keepAlive <-chan time.Time
+	if s.dedicated {
+		t := time.NewTicker(keepAliveInterval)
+		defer t.Stop()
+		keepAlive = t.C
+	}
 	last := time.Now()
 	s.fpsStart = time.Now()
 
@@ -176,6 +199,10 @@ func (s *Session) Run(ctx context.Context, sink Sink) error {
 		case <-handshake.C:
 			if !s.validated.Load() {
 				return errors.New("MegaRAC KVM session was not validated in time")
+			}
+		case <-keepAlive:
+			if s.validated.Load() {
+				s.enqueue(header(typeKeepAlive, 0, 0))
 			}
 		case <-poll.C:
 			if time.Since(last) > idleDead {
@@ -198,6 +225,10 @@ func (s *Session) Run(ctx context.Context, sink Sink) error {
 func (s *Session) handle(m message, sink Sink) error {
 	switch m.Type {
 	case typeSessionAccepted:
+		if s.dedicated {
+			s.enqueue(append(header(typeConnectionDone, 0, 0), dedicatedValidation(s.cred)...))
+			return nil
+		}
 		s.enqueue(append(append(header(typeWebToken, uint32(len(s.cred.webCookie)), 0), s.cred.webCookie...),
 			validationMessage(s.cred.kvmToken, s.cred.clientIP, s.cred.user)...))
 	case typeValidateResponse:
@@ -214,9 +245,14 @@ func (s *Session) handle(m message, sink Sink) error {
 		s.validated.Store(true)
 		log.Printf("[MegaRAC] KVM session validated")
 		// What JViewer asks for once validated; the BMC expects it.
-		s.enqueue(header(typePowerStatus, 0, 0))
-		s.enqueue(append(header(typeDisplayLock, 1, 0), 2))
-		s.enqueue(header(typeGetUserMacro, 0, 0))
+		if s.dedicated {
+			s.enqueue(header(typeResumeRedirection, 0, 0))
+			s.enqueue(header(typePowerStatus, 0, 0))
+		} else {
+			s.enqueue(header(typePowerStatus, 0, 0))
+			s.enqueue(append(header(typeDisplayLock, 1, 0), 2))
+			s.enqueue(header(typeGetUserMacro, 0, 0))
+		}
 		if s.onValidated != nil {
 			s.onValidated()
 		}
@@ -386,6 +422,9 @@ func (s *Session) SendPointerEvent(buttons byte, x, y uint16) error {
 
 // RequestFrameRefresh asks for a complete frame.
 func (s *Session) RequestFrameRefresh() error {
+	if s.dedicated {
+		return s.send(header(typeRefresh, 0, 0))
+	}
 	return s.send(header(typeFullScreen, 0, 0))
 }
 
@@ -400,8 +439,11 @@ func (s *Session) PowerControl(action bmc.PowerAction) error {
 }
 
 // SetMediaState tells the BMC that media redirection started (on) or stopped, as JViewer does
-// when its first drive connects and its last one closes.
+// when its first drive connects and its last one closes. Dedicated media ports do without it.
 func (s *Session) SetMediaState(on bool) error {
+	if s.dedicated {
+		return nil
+	}
 	var status uint16
 	if on {
 		status = 1

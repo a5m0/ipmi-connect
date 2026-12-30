@@ -125,10 +125,14 @@ func (w *Web) Login() error {
 type Launch struct {
 	KVMToken   string // one-time KVM session token
 	WebCookie  string // the web session cookie, which the tunnel and the session carry
-	KVMPort    int    // tunnel port
+	KVMPort    int    // tunnel port, or the KVM's own port
 	WebPort    int    // web port named in the tunnel request
-	Secure     bool   // tunnel over TLS
-	SinglePort bool   // KVM tunnelled through the web port
+	Secure     bool   // KVM over TLS
+	SinglePort bool   // KVM and virtual media tunnelled through the web port
+
+	// For BMCs with dedicated ports (SinglePort false); 0 means the drive's default port.
+	CDPort, FloppyPort, DiskPort int
+	MediaSecure                  bool // virtual media over TLS
 }
 
 // plausibleToken accepts the short printable tokens these BMCs issue.
@@ -149,26 +153,41 @@ func parseLaunch(body string) (Launch, error) {
 		return Launch{}, errors.New("BMC did not return a JNLP (session expired?)")
 	}
 	args := map[string]string{}
+	repeated := map[string]bool{}
 	var prev string
 	for _, m := range argRE.FindAllStringSubmatch(body, -1) {
 		a := html.UnescapeString(strings.TrimSpace(m[1]))
 		if strings.HasPrefix(prev, "-") {
+			_, repeated[prev] = args[prev]
 			args[prev] = a
 		}
 		prev = a
 	}
 	l := Launch{KVMToken: args["-kvmtoken"], WebCookie: args["-webcookie"], KVMPort: 443, WebPort: 443,
 		Secure: args["-kvmsecure"] == "1", SinglePort: args["-singleportenabled"] == "1"}
-	if !plausibleToken(l.KVMToken) || !plausibleToken(l.WebCookie) {
+	if !l.SinglePort {
+		// Only a clear "0" turns encryption off: a missing, malformed or repeated flag means TLS.
+		plain := func(name string) bool { return args[name] == "0" && !repeated[name] }
+		l.Secure, l.MediaSecure = !plain("-kvmsecure"), !plain("-vmsecure")
+		l.KVMPort = KVMTLSPort
+		if !l.Secure {
+			l.KVMPort = kvmPlainPort
+		}
+	}
+	// Some firmware leaves the cookie out: Web.Launch fills in the session's own.
+	if !plausibleToken(l.KVMToken) || (l.WebCookie != "" && !plausibleToken(l.WebCookie)) {
 		return Launch{}, errors.New("JNLP has no plausible KVM token and session cookie")
 	}
-	for name, dst := range map[string]*int{"-kvmport": &l.KVMPort, "-websecureport": &l.WebPort} {
+	for name, dst := range map[string]*int{"-kvmport": &l.KVMPort, "-websecureport": &l.WebPort,
+		"-cdport": &l.CDPort, "-fdport": &l.FloppyPort, "-hdport": &l.DiskPort} {
 		v, ok := args[name]
-		if !ok {
+		if !ok || (l.SinglePort && strings.HasSuffix(name, "dport")) {
 			continue
 		}
 		p, err := strconv.Atoi(v)
-		if err != nil || p < 1 || p > 65535 {
+		if bad := err != nil || p < 1 || p > 65535; bad && !l.SinglePort {
+			continue // the default port
+		} else if bad {
 			return Launch{}, fmt.Errorf("JNLP %s %q is not a port", name, v)
 		}
 		*dst = p
@@ -184,7 +203,13 @@ func (w *Web) Launch(host string) (Launch, error) {
 	if err != nil {
 		return Launch{}, fmt.Errorf("MegaRAC KVM launch: %w", err)
 	}
-	return parseLaunch(body)
+	l, err := parseLaunch(body)
+	if err == nil && l.WebCookie == "" {
+		w.mu.Lock()
+		l.WebCookie = w.cookie
+		w.mu.Unlock()
+	}
+	return l, err
 }
 
 // PowerStatus returns bmc.PowerStateOn or bmc.PowerStateOff.

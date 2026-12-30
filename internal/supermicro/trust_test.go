@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/a5m0/ipmi-connect/internal/bmc"
@@ -40,6 +41,9 @@ func TestInsecureChannelsNeedConsent(t *testing.T) {
 
 	sink := &recordingSink{}
 	c.Run(context.Background(), sink) // returns instead of retrying
+	if n := len(sink.statuses); n == 0 || !strings.Contains(sink.statuses[n-1], "not encrypted") {
+		t.Errorf("statuses %q, want the reason last", sink.statuses)
+	}
 	if dialled {
 		t.Error("KVM port dialled without consent")
 	}

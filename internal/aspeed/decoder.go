@@ -20,6 +20,7 @@ type Header struct {
 	LumaSelector    byte // quantisation table for Y
 	ChromaSelector  byte // quantisation table for Cb/Cr
 	AdvanceSelector byte // tables for second-pass ("advance") blocks
+	ChromaUsesLuma  bool // use the luma tables for chroma, in both passes
 }
 
 // ErrShortBitstream reports a bitstream too short to hold the two initial 32-bit words.
@@ -62,10 +63,12 @@ const (
 // Decoder must see every frame of a stream, in order.
 type Decoder struct {
 	// ReferenceSemantics reproduces the reference exactly, for differential testing. When false
-	// (the default), two deliberate deviations keep corrupt input from persisting in a picture:
+	// (the default), three deliberate deviations apply. Two keep corrupt input from persisting:
 	// decoding stops once the bitstream's data is exhausted (the reference decodes zero words
 	// until its word index passes the byte length), and a resolution change starts from a clean
-	// buffer (the reference reinterprets the old picture at the new stride).
+	// buffer (the reference reinterprets the old picture at the new stride). The third clips
+	// 4:2:0 blocks at the right edge of a picture whose width is not a multiple of 16 (the
+	// reference lets them run on into the next row).
 	ReferenceSemantics bool
 
 	vqColor      [4]uint32
@@ -85,6 +88,8 @@ type Decoder struct {
 
 	first                       bool
 	luma, chroma, advance       byte
+	chromaUsesLuma              bool
+	config                      Config
 	mode420                     byte
 	src                         []byte
 	index                       int // next 32-bit word to load
@@ -95,13 +100,25 @@ type Decoder struct {
 	out                         []byte
 }
 
+// Config adapts the decoder to a vendor's variant of the stream. The zero value is the reference's
+// behaviour.
+type Config struct {
+	Quantizer       func(table [64]int32, selector byte, chroma bool) [64]int32 // adjusts each table
+	Color           func(y, cb, cr float64) [4]byte                             // converts a pixel to RGBA
+	ResetPalette    bool                                                        // every frame starts from the initial palette
+	ClearOnResize   bool                                                        // forget the saved YUV when the size changes
+	BlackBackground bool                                                        // a new picture starts black, not white
+}
+
 // NewDecoder returns a decoder with the reference's initial state.
-func NewDecoder() *Decoder {
-	d := &Decoder{
-		first:   true,
-		vqIndex: [4]uint8{0, 1, 2, 3},
-		vqColor: [4]uint32{0x008080, 0xFF8080, 0x808080, 0xC08080},
-		yuv:     make([]byte, yuvBufferCapacity),
+func NewDecoder() *Decoder { return NewDecoderWithConfig(Config{}) }
+
+// NewDecoderWithConfig returns a decoder for a vendor's variant of the stream.
+func NewDecoderWithConfig(config Config) *Decoder {
+	d := &Decoder{config: config, first: true, yuv: make([]byte, yuvBufferCapacity)}
+	d.resetPalette()
+	if d.config.Color == nil {
+		d.config.Color = referenceColor
 	}
 	d.htDC[0] = buildHuffmanTable(dcLuminanceSource)
 	d.htAC[0] = buildHuffmanTable(acLuminanceSource)
@@ -132,13 +149,28 @@ func (d *Decoder) Decode(h Header, bitstream []byte) error {
 	if h.Width < 0 || h.Height < 0 || h.Width > MaxWidth || h.Height > MaxHeight {
 		return ErrFrameTooLarge
 	}
-	if d.first || d.luma != h.LumaSelector || d.chroma != h.ChromaSelector || d.advance != h.AdvanceSelector {
+	if d.first || d.luma != h.LumaSelector || d.chroma != h.ChromaSelector || d.advance != h.AdvanceSelector ||
+		d.chromaUsesLuma != h.ChromaUsesLuma {
 		d.luma, d.chroma, d.advance = h.LumaSelector, h.ChromaSelector, h.AdvanceSelector
+		d.chromaUsesLuma = h.ChromaUsesLuma
+		chromaTables := &chromaQuantTables
+		if h.ChromaUsesLuma {
+			chromaTables = &lumaQuantTables
+		}
 		d.qt[0] = quantTable(&lumaQuantTables, d.luma)
-		d.qt[1] = quantTable(&chromaQuantTables, d.chroma)
+		d.qt[1] = quantTable(chromaTables, d.chroma)
 		d.qt[2] = quantTable(&lumaQuantTables, d.advance)
-		d.qt[3] = quantTable(&chromaQuantTables, d.advance)
+		d.qt[3] = quantTable(chromaTables, d.advance)
+		if q := d.config.Quantizer; q != nil {
+			d.qt[0] = q(d.qt[0], d.luma, false)
+			d.qt[1] = q(d.qt[1], d.chroma, !h.ChromaUsesLuma)
+			d.qt[2] = q(d.qt[2], d.advance, false)
+			d.qt[3] = q(d.qt[3], d.advance, !h.ChromaUsesLuma)
+		}
 		d.first = false
+	}
+	if d.config.ResetPalette {
+		d.resetPalette()
 	}
 	d.mode420 = h.Mode420
 
@@ -155,6 +187,9 @@ func (d *Decoder) Decode(h Header, bitstream []byte) error {
 
 	if !d.ReferenceSemantics && (h.Width != d.width || h.Height != d.height) {
 		d.out = nil
+		if d.config.ClearOnResize {
+			clear(d.yuv)
+		}
 	}
 	d.width, d.height = h.Width, h.Height
 	div := 8
@@ -168,11 +203,18 @@ func (d *Decoder) Decode(h Header, bitstream []byte) error {
 	if size := d.width * d.height * 4; d.out == nil || len(d.out) < size {
 		d.out = make([]byte, size)
 		for i := range d.out {
-			d.out[i] = 0xff
+			if !d.config.BlackBackground || i%4 == 3 {
+				d.out[i] = 0xff
+			}
 		}
 	}
 	d.decodeBuffer(len(bitstream))
 	return nil
+}
+
+func (d *Decoder) resetPalette() {
+	d.vqIndex = [4]uint8{0, 1, 2, 3}
+	d.vqColor = [4]uint32{0x008080, 0xFF8080, 0x808080, 0xC08080}
 }
 
 // quantTable returns the table for a selector; selectors above 15 match the reference's empty
@@ -530,15 +572,18 @@ func clampJS(v float64) float64 {
 	return math.Min(math.Max(v, 0), 255)
 }
 
-// putRGB writes one pixel, dropping out-of-range bytes as a JS typed array does.
-func (d *Decoder) putRGB(n int, y, cb, cr float64) {
-	px := [4]byte{
+func referenceColor(y, cb, cr float64) [4]byte {
+	return [4]byte{
 		clampByte(y + 1.402*(cr-128)),
 		clampByte(y - 0.3441363*(cb-128) - (0.71413636 * (cr - 128))),
 		clampByte(y + 1.772*(cb-128)),
 		0xff,
 	}
-	for i, v := range px {
+}
+
+// putRGB writes one pixel, dropping out-of-range bytes as a JS typed array does.
+func (d *Decoder) putRGB(n int, y, cb, cr float64) {
+	for i, v := range d.config.Color(y, cb, cr) {
 		if n+i >= 0 && n+i < len(d.out) {
 			d.out[n+i] = v
 		}
@@ -586,17 +631,19 @@ func (d *Decoder) convertYUVToRGB() {
 		return
 	}
 
-	// 4:2:0: four 8x8 luma blocks and one 8x8 block each of Cb and Cr cover 16x16 pixels. Rows
-	// are written at full width without clipping, as in the reference.
+	// 4:2:0: four 8x8 luma blocks and one 8x8 block each of Cb and Cr cover 16x16 pixels.
 	pos := d.mby*16*w + d.mbx*16
 	rows := 16
 	if d.height == 608 && d.mby == 37 { // 800x600 support in the reference
 		rows = 8
 	}
-	idx := 0
+	cols := 16
+	if !d.ReferenceSemantics {
+		cols = min(cols, w-d.mbx*16) // none for a block that lies beyond the right edge
+	}
 	for j := 0; j < rows; j++ {
-		n := pos * 4
-		for i := 0; i < 16; i++ {
+		n, idx := pos*4, j*16
+		for i := 0; i < cols; i++ {
 			m := int(yuv420Chroma[idx])
 			y := d.block[int(yuv420Block[idx])*64+int(yuv420Index[idx])]
 			d.putRGB(n, float64(y), float64(d.block[256+m]), float64(d.block[320+m]))

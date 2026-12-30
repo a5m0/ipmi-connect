@@ -412,9 +412,6 @@ func TestClientRefusesLaunchWithoutTLS(t *testing.T) {
 	if err := checkLaunch(Launch{KVMToken: "t", WebCookie: "c", SinglePort: true}); err == nil {
 		t.Error("want an error for a tunnel without TLS")
 	}
-	if err := checkLaunch(Launch{KVMToken: "t", WebCookie: "c", Secure: true}); err == nil {
-		t.Error("want an error for a dedicated KVM port")
-	}
 	if err := checkLaunch(Launch{KVMToken: "t", WebCookie: "c", Secure: true, SinglePort: true}); err != nil {
 		t.Errorf("single-port TLS launch: %v", err)
 	}

@@ -51,6 +51,31 @@ Use a test server whose host OS you can lose, on a management network.
 - [ ] A mode change (BIOS → OS) still repaints: after the resize-once-per-update change,
       the picture recovers within a second or two.
 
+## Dell iDRAC7/8 (none tested here yet)
+
+- [ ] Type "Detect" finds it: the log says `is an iDRAC8` (or 7), and the console shows that model.
+- [ ] Choosing Dell by hand works too, and asks for all certificates in one dialog.
+- [ ] Whether the KVM port (5900) presents the web server's certificate. If not, "Detect" asks about
+      it in a second dialog, as a new certificate, not a CHANGED one. Record it.
+- [ ] Video for several minutes with a static and a busy screen, and through a host reboot (text and
+      graphics modes); colours look right.
+- [ ] Keyboard, mouse, macros, power status and actions.
+- [ ] Virtual media in attach mode Attached and Auto-attach; in Detached the error says what to set.
+- [ ] Disconnect logs out: no session is left under iDRAC Settings > Sessions.
+- [ ] A virtual console port changed in the iDRAC's settings: works with **Dell** or **Detect** when
+      the KVM has the web server's certificate.
+
+## Supermicro with an ASPEED BMC and "KVM SSL" (none tested here yet)
+
+- [ ] First contact: the consent says the KVM is encrypted only if "KVM SSL" is on, and asks about
+      the KVM certificate only if it differs from the web server's.
+- [ ] With "KVM SSL" on: the log says `TLS true`, and Connection security shows the KVM as TLS with a
+      pinned certificate (the badge stays red because of virtual media).
+- [ ] ASPEED video, keyboard and mouse over that connection, and after a host reboot.
+- [ ] Turning "KVM SSL" off afterwards: the console stops with "encrypted before and now is not";
+      Forget the device, connect again and accept: the KVM works unencrypted.
+- [ ] A "KVM SSL" port other than 3520: works when it has the web server's certificate.
+
 ## ASUS ASMB8-iKVM (AMI MegaRAC)
 
 - [ ] KVM reconnect with media attached: attach the writable removable image (its host polls
@@ -58,6 +83,18 @@ Use a test server whose host OS you can lose, on a management network.
       with `sudo ss -K`. Run with `--debug megarac-media` to see it: the app reconnects, the
       drive keeps serving (`op=00` lines go on), and the new KVM session gets `MEDIA_STATE 1`. Eject and re-attach an image afterwards. Repeat with the drive
       ejected. Seen on the test board: the BMC keeps the media tunnel in both cases.
+
+- [ ] The picture looks as it did before chroma table mapping was added, in a text mode (720x400) and
+      a graphical one.
+
+## MegaRAC with dedicated ports (e.g. Lenovo RD450X)
+
+- [ ] Auto detection says MegaRAC, with KVM encryption on and off.
+- [ ] Video, keyboard, mouse and power work for ten minutes; the picture has true black and white.
+- [ ] A width that is not a multiple of 16 (1400x1050 or 1366x768) shows no skew.
+- [ ] CD, removable and floppy images attached together, read back with matching checksums; ejecting
+      one leaves the others, and it can be attached again at once.
+- [ ] Encryption turned off on the BMC afterwards: connecting again warns before using the KVM.
 
 ## Desktop and lifecycle
 
