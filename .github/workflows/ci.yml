@@ -112,13 +112,9 @@ jobs:
           allow-licenses: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, MPL-2.0, ISC
           # The Go project's modules are BSD-3-Clause plus Google's patent grant (PATENTS), which
           # GitHub reports as "BSD-3-Clause AND LicenseRef-scancode-google-patent-license-golang".
-          # argparse (PSF-2.0) and lru-cache (BlueOak-1.0.0) are permissive, and only in the release
-          # tooling (.github/release), which is not distributed.
           allow-dependencies-licenses: >-
             pkg:golang/golang.org/x/sys,
-            pkg:golang/golang.org/x/term,
-            pkg:npm/argparse,
-            pkg:npm/lru-cache
+            pkg:golang/golang.org/x/term
 
   fuzz:
     name: Fuzz ${{ matrix.target }}
@@ -178,6 +174,22 @@ jobs:
           npm install --no-save --ignore-scripts playwright@1.63.0
           npx playwright install --with-deps chromium
       - run: node test/e2e/ui.mjs
+
+  release-script:
+    name: Release script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install git-cliff
+        run: |
+          python3 -m venv "$RUNNER_TEMP/git-cliff"
+          "$RUNNER_TEMP/git-cliff/bin/pip" install --require-hashes --only-binary :all: -r .github/release/requirements.txt
+          echo "$RUNNER_TEMP/git-cliff/bin" >> "$GITHUB_PATH"
+      - run: shellcheck scripts/release.sh scripts/release_test.sh
+      # Against local repositories and a fake GitHub API; nothing is published.
+      - run: scripts/release_test.sh
 
   compile-check:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})

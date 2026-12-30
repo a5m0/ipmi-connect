@@ -4,6 +4,9 @@ name: Release
 # dry_run (the default) everything is built and checked and uploaded as a workflow artifact, but
 # no tag, GitHub release, attestation or changelog commit is made. Nothing is ever published to
 # Flathub.
+#
+# Only the publish job can write to the repository, and it runs no build tools or dependencies.
+# If it fails, use "Re-run failed jobs": it carries on where it stopped (see scripts/release.sh).
 on:
   workflow_dispatch:
     inputs:
@@ -22,16 +25,12 @@ concurrency:
 env:
   # Use go.mod's toolchain line (see ci.yml).
   GOTOOLCHAIN: auto
-  # semantic-release and its plugins, locked in .github/release/package-lock.json.
-  SEMANTIC_RELEASE: .github/release/node_modules/.bin/semantic-release
 
 jobs:
   version:
     name: Next version
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # semantic-release checks push access even in a dry run
     outputs:
       version: ${{ steps.next.outputs.version }}
     steps:
@@ -39,34 +38,23 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: A previous release tag exists
-        # Without one semantic-release starts again at 1.0.0.
+      - name: Install git-cliff
         run: |
-          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
-          if [ -z "$last" ]; then
-            echo "::error::No v* tag found. Tag the last release first (git tag v0.2.0 badf9c8 && git push origin v0.2.0)."
-            exit 1
-          fi
-          echo "Last release: $last" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26 # semantic-release needs 26.13 or newer
-      - run: npm ci --ignore-scripts --no-audit --no-fund --prefix .github/release
+          python3 -m venv "$RUNNER_TEMP/git-cliff"
+          "$RUNNER_TEMP/git-cliff/bin/pip" install --require-hashes --only-binary :all: -r .github/release/requirements.txt
+          echo "$RUNNER_TEMP/git-cliff/bin" >> "$GITHUB_PATH"
       - id: next
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EXPECTED_VERSION: next-version-dry-run # see verifyReleaseCmd in .releaserc.json
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          # A failure here (bad config, broken plugin, no push access) would also fail the real
-          # release, so the dry run must fail too.
-          status=0
-          out=$("$SEMANTIC_RELEASE" --dry-run --no-ci 2>&1) || status=$?
-          echo "$out" | tail -40
-          if [ "$status" -ne 0 ]; then echo "::error::semantic-release failed (exit $status)."; exit "$status"; fi
-          v=$(echo "$out" | sed -n 's/.*The next release version is \([0-9][0-9A-Za-z.+-]*\).*/\1/p' | head -1)
-          if [ -z "$v" ]; then echo "No release is due (no feat/fix commits since the last tag)."; exit 1; fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "Next release: v$v (dry run: ${{ inputs.dry_run }})" | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/release.sh prepare release-notes
+          echo "version=$(cat release-notes/version)" >> "$GITHUB_OUTPUT"
+          { echo "Dry run: $DRY_RUN"; echo; cat release-notes/notes.md; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes/
+          if-no-files-found: error
 
   flatpak:
     name: Flatpak
@@ -75,21 +63,15 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
 
-  release:
-    name: Build, then (unless dry run) attest and publish
+  build:
+    name: Build
     needs: [version, flatpak]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write     # tag, GitHub release, changelog commit
-      id-token: write     # Sigstore keyless signing for attestations
-      attestations: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          # semantic-release pushes with GITHUB_TOKEN itself; nothing else needs the token.
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -102,7 +84,6 @@ jobs:
           merge-multiple: true
       - name: Tests
         run: go test -race -count=1 ./...
-      # The build runs without GITHUB_TOKEN in its environment, in dry runs and real ones alike.
       - name: Build
         run: ./scripts/build-release.sh "$VERSION"
       - name: Check the release was built for the expected version
@@ -112,22 +93,34 @@ jobs:
           name: release-${{ needs.version.outputs.version }}
           path: dist/
           if-no-files-found: error
+
+  publish:
+    name: Attest and publish
+    if: ${{ !inputs.dry_run }}
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write     # tag, GitHub release, changelog commit
+      id-token: write     # Sigstore keyless signing for attestations
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/dist
       # Attest before publishing, so a release never goes out without provenance.
       - name: Attest build provenance
-        if: ${{ !inputs.dry_run }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-checksums: dist/sha256sums.txt
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ !inputs.dry_run }}
-        with:
-          node-version: 26 # semantic-release needs 26.13 or newer
-      - name: Publish with semantic-release
-        if: ${{ !inputs.dry_run }}
+          subject-checksums: ${{ runner.temp }}/dist/sha256sums.txt
+      - name: Publish
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # .releaserc.json refuses to publish if its version differs from the one built above.
-          EXPECTED_VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund --prefix .github/release
-          "$SEMANTIC_RELEASE"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/release.sh publish "$RUNNER_TEMP/release-notes" "$RUNNER_TEMP/dist"

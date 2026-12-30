@@ -1,8 +1,0 @@
-{
-  "name": "@semantic-release/npm",
-  "version": "14.0.1",
-  "private": true,
-  "description": "Stands in for @semantic-release/npm, which would install all of npm. This project does not publish to npm.",
-  "type": "module",
-  "exports": "./index.js"
-}

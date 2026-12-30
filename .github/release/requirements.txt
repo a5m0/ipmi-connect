@@ -1,0 +1,16 @@
+# git-cliff picks the next version and writes the release notes (scripts/release.sh). These are its
+# upstream binaries; Dependabot updates the version and hashes.
+git-cliff==2.14.2 \
+    --hash=sha256:1bf511600b9059f4f14992da4e0e0792d87f3e5747637df0a95d0be189def994 \
+    --hash=sha256:1da38aac948dabc88b74264e1454dba19719a472e5a3dc067d0665e26be5ab9d \
+    --hash=sha256:3fa091968b4765d9640a864d3f4cdfef467595804eaac0a1897ea05c1daa9a84 \
+    --hash=sha256:44b9c99d1b6f85b29b386125a12ffb60ec6d550e453efea09272b7a200840d27 \
+    --hash=sha256:46a6bd3f18d87bef711f71742f3201b47820c20c1b808bd550d3c32562e81bad \
+    --hash=sha256:603ebf8d12e1f2a5214e0174c15c492bc36895f38784d6818869c09897433174 \
+    --hash=sha256:72ac7d419f503ec234c90e079bc5ee95d2c952de6fab3e9523375eb7754953f1 \
+    --hash=sha256:80f86a7ae576255fce678a771fd0109c45abefa98e07d6756371479db33cbe5c \
+    --hash=sha256:8d378baf325e8e202524789dd9a58c914735f52d0fdad49d901930c53c643308 \
+    --hash=sha256:a48196dd8421659e104f0ceb4b060ebc753c11cd421811cce36b34e3c5e5ecce \
+    --hash=sha256:c1044450c714e7e1a6a5792d60c1ad47e197145dab0637156914b8b4067af5bf \
+    --hash=sha256:f7819198f41fcdcd431a523d874b8d424beed16c413f0cb09688f6253718ff53 \
+    --hash=sha256:f835c7b1c891252368452fa5c7641aa2f6f2387ecd0ffd050aeacd521d9d387b
